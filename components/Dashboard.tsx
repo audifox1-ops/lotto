@@ -215,11 +215,11 @@ export function Dashboard() {
             </BarChart>
           </ResponsiveContainer>
         </ChartBox>
-        <p className="mt-3 text-sm text-slate-700">
+        <div className="mt-3 text-sm text-slate-700">
           최근 {recentN}회차 미출현 번호{' '}
           <span className="font-semibold">{recentAbsent.length}개</span>
           {recentAbsent.length > 0 && <span className="ml-2"><BallRow numbers={recentAbsent} size="sm" /></span>}
-        </p>
+        </div>
         <div className="mt-4">
           <h4 className="mb-2 text-sm font-semibold">
             장기 미출현 (마지막 출현 이후 {LONG_ABSENCE}회 이상 · 상위 10개)

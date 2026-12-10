@@ -1,12 +1,29 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { DEFAULT_LEARNING_SETTINGS, makeId } from './lotto/feedback';
 import { INITIAL_DATA_URL } from './lotto/constants';
 import { decodeBytes, mergeDraws, makeDraw, parseDelimitedText } from './lotto/parser';
-import type { DataReport, Draw, Mode, SavedPick, StoreInfo } from './lotto/types';
+import type {
+  AdaptiveProfile,
+  DataReport,
+  Draw,
+  DeviationSummary,
+  FeedbackLog,
+  GameSource,
+  HitSummary,
+  LearningSettings,
+  Mode,
+  PurchaseTicket,
+  SavedPick,
+  StoreInfo,
+  TagCount,
+  TicketSource,
+} from './lotto/types';
 
 /**
  * 하이브리드 저장소 어댑터.
- * - Supabase 환경 변수가 있으면 lotto_draws / saved_picks 테이블을 사용한다.
+ * - Supabase 환경 변수가 있으면 lotto_draws / saved_picks / purchase_tickets / feedback_logs 테이블을 사용한다.
  * - 없으면 브라우저 localStorage 를 사용하고, 기본 데이터셋은 public/data 에서 읽는다.
+ * - 학습 설정(학습 강도·초기화 기준선)은 사용자 환경 설정이므로 두 모드 모두 브라우저 저장소에 둔다.
  */
 export interface LottoStore {
   info: StoreInfo;
@@ -16,6 +33,14 @@ export interface LottoStore {
   listPicks(): Promise<SavedPick[]>;
   addPick(input: Omit<SavedPick, 'id' | 'createdAt'>): Promise<SavedPick>;
   deletePick(id: string): Promise<void>;
+  listTickets(): Promise<PurchaseTicket[]>;
+  addTicket(input: Omit<PurchaseTicket, 'id' | 'createdAt'>): Promise<PurchaseTicket>;
+  deleteTicket(id: string): Promise<void>;
+  listFeedbackLogs(): Promise<FeedbackLog[]>;
+  /** upserts 는 추가·갱신, removedRounds 는 삭제할 회차 목록 */
+  saveFeedbackLogs(upserts: FeedbackLog[], removedRounds: number[]): Promise<void>;
+  loadLearningSettings(): Promise<LearningSettings>;
+  saveLearningSettings(settings: LearningSettings): Promise<void>;
 }
 
 export interface KeyValueStorage {
@@ -25,12 +50,37 @@ export interface KeyValueStorage {
 
 const DRAWS_KEY = 'lotto.v2.draws';
 const PICKS_KEY = 'lotto.v2.picks';
+const TICKETS_KEY = 'lotto.v2.tickets';
+const FEEDBACK_KEY = 'lotto.v2.feedback';
+const LEARNING_KEY = 'lotto.v2.learning';
 const PAGE = 1000;
 const CHUNK = 500;
 
-function newId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+/** 메모리 기반 임시 저장소 (브라우저 저장소가 없는 환경용) */
+export function createMemoryKv(): KeyValueStorage {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+}
+
+function readLearningSettings(kv: KeyValueStorage): LearningSettings {
+  try {
+    const raw = kv.getItem(LEARNING_KEY);
+    if (!raw) return { ...DEFAULT_LEARNING_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<LearningSettings>;
+    const strength = Number(parsed.learningStrength);
+    const reset = Number(parsed.resetAfterRound);
+    return {
+      learningStrength: Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : DEFAULT_LEARNING_SETTINGS.learningStrength,
+      resetAfterRound: Number.isFinite(reset) && reset > 0 ? Math.floor(reset) : 0,
+    };
+  } catch {
+    return { ...DEFAULT_LEARNING_SETTINGS };
+  }
 }
 
 export function createLocalStore(kv: KeyValueStorage): LottoStore {
@@ -58,12 +108,44 @@ export function createLocalStore(kv: KeyValueStorage): LottoStore {
     },
     async addPick(input) {
       const picks = read<SavedPick[]>(PICKS_KEY, []);
-      const pick: SavedPick = { ...input, id: newId(), createdAt: new Date().toISOString() };
+      const pick: SavedPick = { ...input, id: makeId(), createdAt: new Date().toISOString() };
       writePicks([pick, ...picks]);
       return pick;
     },
     async deletePick(id) {
       writePicks(read<SavedPick[]>(PICKS_KEY, []).filter((p) => p.id !== id));
+    },
+    async listTickets() {
+      return read<PurchaseTicket[]>(TICKETS_KEY, []).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+    async addTicket(input) {
+      const tickets = read<PurchaseTicket[]>(TICKETS_KEY, []);
+      const ticket: PurchaseTicket = {
+        ...input,
+        gameSources: input.gameSources ?? null,
+        id: makeId(),
+        createdAt: new Date().toISOString(),
+      };
+      kv.setItem(TICKETS_KEY, JSON.stringify([ticket, ...tickets]));
+      return ticket;
+    },
+    async deleteTicket(id) {
+      kv.setItem(TICKETS_KEY, JSON.stringify(read<PurchaseTicket[]>(TICKETS_KEY, []).filter((t) => t.id !== id)));
+    },
+    async listFeedbackLogs() {
+      return read<FeedbackLog[]>(FEEDBACK_KEY, []).sort((a, b) => a.round - b.round);
+    },
+    async saveFeedbackLogs(upserts, removedRounds) {
+      const drop = new Set(removedRounds);
+      const replace = new Set(upserts.map((l) => l.round));
+      const kept = read<FeedbackLog[]>(FEEDBACK_KEY, []).filter((l) => !drop.has(l.round) && !replace.has(l.round));
+      kv.setItem(FEEDBACK_KEY, JSON.stringify([...kept, ...upserts].sort((a, b) => a.round - b.round)));
+    },
+    async loadLearningSettings() {
+      return readLearningSettings(kv);
+    },
+    async saveLearningSettings(settings) {
+      kv.setItem(LEARNING_KEY, JSON.stringify(settings));
     },
   };
 }
@@ -156,7 +238,75 @@ function rowToPick(r: PickRow): SavedPick {
   };
 }
 
-export function createSupabaseStore(client: SupabaseClient): LottoStore {
+interface TicketRow {
+  id: string;
+  round: number;
+  source: string;
+  games: number[][];
+  game_sources: string[] | null;
+  cost: number;
+  memo: string | null;
+  created_at: string;
+}
+
+export function rowToTicket(r: TicketRow): PurchaseTicket {
+  return {
+    id: r.id,
+    round: r.round,
+    source: r.source as TicketSource,
+    games: r.games,
+    gameSources: (r.game_sources as GameSource[] | null) ?? null,
+    cost: r.cost,
+    memo: r.memo ?? '',
+    createdAt: r.created_at,
+  };
+}
+
+interface FeedbackRow {
+  id: string;
+  round: number;
+  ticket_count: number;
+  total_games: number;
+  hit_summary: HitSummary;
+  failure_tags: TagCount[];
+  deviations: DeviationSummary;
+  diagnosis_summary: string[];
+  applied_profile: AdaptiveProfile | null;
+  updated_at: string;
+}
+
+export function feedbackToRow(l: FeedbackLog): FeedbackRow {
+  return {
+    id: l.id,
+    round: l.round,
+    ticket_count: l.ticketCount,
+    total_games: l.totalGames,
+    hit_summary: l.hitSummary,
+    failure_tags: l.failureTags,
+    deviations: l.deviations,
+    diagnosis_summary: l.diagnosisSummary,
+    applied_profile: l.appliedProfile,
+    updated_at: l.updatedAt,
+  };
+}
+
+export function rowToFeedback(r: FeedbackRow): FeedbackLog {
+  return {
+    id: r.id,
+    round: r.round,
+    ticketCount: r.ticket_count,
+    totalGames: r.total_games,
+    hitSummary: r.hit_summary,
+    failureTags: r.failure_tags,
+    deviations: r.deviations,
+    diagnosisSummary: r.diagnosis_summary,
+    appliedProfile: r.applied_profile,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function createSupabaseStore(client: SupabaseClient, kv?: KeyValueStorage): LottoStore {
+  const settingsKv: KeyValueStorage = kv ?? createMemoryKv();
   return {
     info: { mode: 'supabase', label: 'Supabase 연동됨' },
     async loadDrawOverrides() {
@@ -202,6 +352,66 @@ export function createSupabaseStore(client: SupabaseClient): LottoStore {
       const { error } = await client.from('saved_picks').delete().eq('id', id);
       if (error) throw new Error(`삭제 실패: ${error.message}`);
     },
+    async listTickets() {
+      const { data, error } = await client
+        .from('purchase_tickets')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw new Error(`구매 내역 조회 실패: ${error.message}`);
+      return ((data ?? []) as TicketRow[]).map(rowToTicket);
+    },
+    async addTicket(input) {
+      const { data, error } = await client
+        .from('purchase_tickets')
+        .insert({
+          round: input.round,
+          source: input.source,
+          games: input.games,
+          game_sources: input.gameSources ?? null,
+          cost: input.cost,
+          memo: input.memo,
+        })
+        .select('*')
+        .single();
+      if (error) throw new Error(`구매 내역 저장 실패: ${error.message}`);
+      return rowToTicket(data as TicketRow);
+    },
+    async deleteTicket(id) {
+      const { error } = await client.from('purchase_tickets').delete().eq('id', id);
+      if (error) throw new Error(`구매 내역 삭제 실패: ${error.message}`);
+    },
+    async listFeedbackLogs() {
+      const rows: FeedbackRow[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await client
+          .from('feedback_logs')
+          .select('*')
+          .order('round', { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (error) throw new Error(`복기 기록 조회 실패: ${error.message}`);
+        const page = (data ?? []) as FeedbackRow[];
+        rows.push(...page);
+        if (page.length < PAGE) break;
+      }
+      return rows.map(rowToFeedback);
+    },
+    async saveFeedbackLogs(upserts, removedRounds) {
+      if (removedRounds.length > 0) {
+        const { error } = await client.from('feedback_logs').delete().in('round', removedRounds);
+        if (error) throw new Error(`복기 기록 삭제 실패: ${error.message}`);
+      }
+      const rows = upserts.map(feedbackToRow);
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        const { error } = await client.from('feedback_logs').upsert(rows.slice(i, i + CHUNK), { onConflict: 'round' });
+        if (error) throw new Error(`복기 기록 저장 실패: ${error.message}`);
+      }
+    },
+    async loadLearningSettings() {
+      return readLearningSettings(settingsKv);
+    },
+    async saveLearningSettings(settings) {
+      settingsKv.setItem(LEARNING_KEY, JSON.stringify(settings));
+    },
   };
 }
 
@@ -215,7 +425,7 @@ export function getPublicEnv(): { url: string | undefined; key: string | undefin
 
 export function createStore(env: { url?: string; key?: string }, kv: KeyValueStorage): LottoStore {
   if (env.url && env.key) {
-    return createSupabaseStore(createClient(env.url, env.key));
+    return createSupabaseStore(createClient(env.url, env.key), kv);
   }
   return createLocalStore(kv);
 }

@@ -4,9 +4,12 @@ import {
   MAX_EXCLUDED,
   MAX_FIXED,
   NUM_MAX,
+  LONG_ABSENCE,
   NUM_MIN,
   PICK_COUNT,
 } from './constants';
+import { neutralProfile } from './adaptive';
+import { zoneOf } from './postmortem';
 import {
   acValue,
   consecutivePairs,
@@ -17,7 +20,7 @@ import {
   sum,
 } from './analytics';
 import { createRng, defaultSeed, gumbel, type Rng } from './rng';
-import type { Draw, FilterConfig, GameResult, GenerateOptions, Mode, ModeParams } from './types';
+import type { AdaptiveProfile, Draw, FilterConfig, GameResult, GenerateOptions, Mode, ModeParams } from './types';
 
 export class LottoConstraintError extends Error {}
 
@@ -104,7 +107,7 @@ export function nextProbabilities(draws: Draw[], smoothing: number, similarityBo
   return out;
 }
 
-function modeLogWeights(mode: Mode, draws: Draw[], params: ModeParams, includeBonus: boolean): number[] {
+function modeLogWeights(mode: Exclude<Mode, 'D'>, draws: Draw[], params: ModeParams, includeBonus: boolean): number[] {
   if (mode === 'A') {
     return modeAWeights(draws, params.alpha, includeBonus).map((w) => Math.log(w));
   }
@@ -114,6 +117,57 @@ function modeLogWeights(mode: Mode, draws: Draw[], params: ModeParams, includeBo
     return gap.map((g) => g / params.coldTau);
   }
   return nextProbabilities(draws, params.smoothing, params.similarityBoost).map((p) => Math.log(p));
+}
+
+/** 로그 가중치를 정규화된 확률(softmax)로 바꾼다. */
+function toProbabilities(logw: number[]): number[] {
+  const top = Math.max(...logw);
+  const e = logw.map((x) => Math.exp(x - top));
+  const total = e.reduce((a, b) => a + b, 0);
+  return e.map((x) => x / total);
+}
+
+/** 모드 D: A·B·C 의 확률 분포를 신뢰 가중치로 섞은 혼합 분포의 로그 가중치 (합 = 1). */
+function mixtureLogWeights(
+  draws: Draw[],
+  params: ModeParams,
+  includeBonus: boolean,
+  weights: AdaptiveProfile['modeWeights'],
+): number[] {
+  const pA = toProbabilities(modeLogWeights('A', draws, params, includeBonus));
+  const pB = toProbabilities(modeLogWeights('B', draws, params, includeBonus));
+  const pC = toProbabilities(modeLogWeights('C', draws, params, includeBonus));
+  return pA.map((_, i) => Math.log(weights.A * pA[i] + weights.B * pB[i] + weights.C * pC[i]));
+}
+
+/** 보정 프로필을 번호별 로그 가중치에 적용한다: 10번대 구간 배수 + 콜드/핫 편향. */
+export function applyProfileToLogWeights(
+  logw: number[],
+  draws: Draw[],
+  profile: AdaptiveProfile,
+  includeBonus: boolean,
+): number[] {
+  const gap = gapSinceLast(draws, includeBonus);
+  return logw.map((lw, idx) => {
+    const n = idx + 1;
+    const cold = gap[idx] >= LONG_ABSENCE;
+    const coldFactor = cold ? 1 + profile.coldWeightBias : 1 - profile.coldWeightBias;
+    return lw + Math.log(profile.zoneMultipliers[zoneOf(n)]) + Math.log(coldFactor);
+  });
+}
+
+/** 보정 프로필을 필터에 적용한다: 합계 중심·폭, 최소 AC, 32 이상 번호 최소 개수. 중립 프로필이면 변화가 없다. */
+export function applyProfileToFilters(filters: FilterConfig, profile: AdaptiveProfile): FilterConfig {
+  let sumRange = filters.sumRange;
+  if (sumRange) {
+    const center = (sumRange[0] + sumRange[1]) / 2 + profile.sumShift;
+    const half = ((sumRange[1] - sumRange[0]) / 2) * profile.sumWindowScale;
+    sumRange = [Math.round(center - half), Math.round(center + half)];
+  }
+  const minAc =
+    filters.minAc === null ? null : filters.minAc + (profile.minAcThreshold - DEFAULT_AC_MIN);
+  const minHigh = profile.minHighNumbers > 0 ? profile.minHighNumbers : (filters.minHigh ?? null);
+  return { ...filters, sumRange, minAc, minHigh };
 }
 
 /** Gumbel-top-k: log 가중치 + Gumbel 노이즈의 상위 k개 = 가중치 비례 비복원 추출. */
@@ -170,6 +224,10 @@ export function violationsOf(numbers: number[], cfg: FilterConfig, previous: num
   if (cfg.lowRange && (low < cfg.lowRange[0] || low > cfg.lowRange[1])) {
     out.push(`저번호 ${low}개 (허용 ${cfg.lowRange[0]}~${cfg.lowRange[1]})`);
   }
+  if (cfg.minHigh && cfg.minHigh > 0) {
+    const high = numbers.filter((n) => n >= 32).length;
+    if (high < cfg.minHigh) out.push(`32 이상 번호 ${high}개 (최소 ${cfg.minHigh})`);
+  }
   if (cfg.minAc !== null) {
     const ac = acValue(numbers);
     if (ac < cfg.minAc) out.push(`AC ${ac} (최소 ${cfg.minAc})`);
@@ -221,7 +279,20 @@ export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[
   if (errors.length > 0) throw new LottoConstraintError(errors.join(' / '));
 
   const rng = createRng(opts.seed ?? defaultSeed());
-  const logw = modeLogWeights(opts.mode, draws, opts.params, opts.includeBonus);
+  // 모드 D 는 항상 보정 프로필을 쓴다. A·B·C 는 applyAdaptiveProfile 이 켜졌을 때만 쓴다.
+  const mode = opts.mode;
+  let logw: number[];
+  let activeProfile: AdaptiveProfile | null;
+  if (mode === 'D') {
+    const profile = opts.adaptive ?? neutralProfile();
+    logw = mixtureLogWeights(draws, opts.params, opts.includeBonus, profile.modeWeights);
+    activeProfile = profile;
+  } else {
+    logw = modeLogWeights(mode, draws, opts.params, opts.includeBonus);
+    activeProfile = opts.applyAdaptiveProfile && opts.adaptive ? opts.adaptive : null;
+  }
+  if (activeProfile) logw = applyProfileToLogWeights(logw, draws, activeProfile, opts.includeBonus);
+  const filters = activeProfile ? applyProfileToFilters(opts.filters, activeProfile) : opts.filters;
   const fixedSet = new Set(opts.fixed);
   const excludedSet = new Set(opts.excluded);
   const pool: number[] = [];
@@ -229,7 +300,7 @@ export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[
     if (!fixedSet.has(n) && !excludedSet.has(n)) pool.push(n - 1);
   }
   const k = PICK_COUNT - fixedSet.size;
-  const levels = relaxationLevels(opts.filters);
+  const levels = relaxationLevels(filters);
 
   const games: GameResult[] = [];
   const previous: number[][] = [];

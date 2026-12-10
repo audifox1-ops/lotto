@@ -1,9 +1,21 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { resetFeedbackLoop, syncFeedbackLoop } from '@/lib/feedbackSync';
 import { computeDelta, type DeltaReport } from '@/lib/lotto/analytics';
+import { COST_PER_GAME } from '@/lib/lotto/constants';
+import { splitDuplicateGames, type TicketAddResult, type TicketInput } from '@/lib/lotto/feedback';
 import { mergeDraws } from '@/lib/lotto/parser';
-import type { DataReport, Draw, SavedPick, StoreInfo } from '@/lib/lotto/types';
+import type {
+  AdaptiveProfile,
+  DataReport,
+  Draw,
+  FeedbackLog,
+  LearningSettings,
+  PurchaseTicket,
+  SavedPick,
+  StoreInfo,
+} from '@/lib/lotto/types';
 import { createStore, getPublicEnv, loadInitialDataset, type LottoStore } from '@/lib/storage';
 
 const SNAPSHOT_KEY = 'lotto.v2.snapshotLatest';
@@ -19,11 +31,25 @@ export interface DataContextValue {
   storeInfo: StoreInfo | null;
   picks: SavedPick[];
   refreshPicks: () => Promise<void>;
-  /** 신규 회차를 저장하고 전후 변화를 계산한다. */
+  /** 신규 회차를 저장하고 전후 변화를 계산한다. 구매 복기 기록도 함께 갱신한다. */
   applyDraws: (incoming: Draw[]) => Promise<{ added: number; updated: number }>;
   delta: DeltaReport | null;
   dismissDelta: () => void;
   reload: () => void;
+
+  /* 구매 복기 & 자가학습 */
+  tickets: PurchaseTicket[];
+  feedbackLogs: FeedbackLog[];
+  /** 누적 보정 프로필. 데이터가 준비되기 전에는 null */
+  profile: AdaptiveProfile | null;
+  learningSettings: LearningSettings | null;
+  /** 복기 계산 실패 메시지. 회차 데이터 로딩과는 별도로 표시한다. */
+  feedbackError: string | null;
+  /** 같은 회차에 이미 등록된 조합은 저장하지 않고 skipped 로 돌려준다. */
+  addTicket: (input: TicketInput) => Promise<TicketAddResult>;
+  deleteTicket: (id: string) => Promise<void>;
+  setLearningStrength: (value: number) => Promise<void>;
+  resetLearning: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -46,6 +72,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState<LottoStore | null>(null);
   const [picks, setPicks] = useState<SavedPick[]>([]);
   const [delta, setDelta] = useState<DeltaReport | null>(null);
+  const [tickets, setTickets] = useState<PurchaseTicket[]>([]);
+  const [feedbackLogs, setFeedbackLogs] = useState<FeedbackLog[]>([]);
+  const [profile, setProfile] = useState<AdaptiveProfile | null>(null);
+  const [learningSettings, setLearningSettings] = useState<LearningSettings | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const storeRef = useRef<LottoStore | null>(null);
   const drawsRef = useRef<Draw[]>([]);
 
@@ -61,6 +92,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setPicks(await s.listPicks());
     } catch (e) {
       setError(errorMessage(e));
+    }
+  }, []);
+
+  /** 구매 내역과 회차 데이터로 복기 기록·보정 프로필을 다시 계산한다. 실패해도 회차 데이터는 유지된다. */
+  const syncFeedback = useCallback(async (st: LottoStore, currentDraws: Draw[]) => {
+    try {
+      const outcome = await syncFeedbackLoop(st, currentDraws);
+      setFeedbackLogs(outcome.logs);
+      setProfile(outcome.profile);
+      setLearningSettings(outcome.settings);
+      setTickets(await st.listTickets());
+      setFeedbackError(null);
+    } catch (e) {
+      setFeedbackError(errorMessage(e));
     }
   }, []);
 
@@ -86,11 +131,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       setStatus('ready');
       setPicks(await st.listPicks());
+      await syncFeedback(st, merged);
     } catch (e) {
       setStatus('error');
       setError(errorMessage(e));
     }
-  }, [commitDraws]);
+  }, [commitDraws, syncFeedback]);
 
   useEffect(() => {
     void load();
@@ -111,10 +157,62 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const next = mergeDraws(prev, incoming);
       commitDraws(next);
       setDelta(computeDelta(prev, next));
+      // 새 회차가 들어오면 미추첨이던 구매 내역을 자동 채점하고 학습 프로필을 다시 계산한다.
+      await syncFeedback(st, next);
       return { added, updated };
     },
-    [commitDraws],
+    [commitDraws, syncFeedback],
   );
+
+  const addTicket = useCallback(
+    async (input: TicketInput): Promise<TicketAddResult> => {
+      const st = storeRef.current;
+      if (!st) throw new Error('저장소가 아직 준비되지 않았습니다.');
+      const existing = await st.listTickets();
+      const split = splitDuplicateGames(existing, input.round, input.games);
+      const skipped = split.duplicateIndex.length;
+      if (split.fresh.length === 0) return { added: 0, skipped };
+      const gameSources = input.gameSources ? split.freshIndex.map((i) => input.gameSources![i]) : null;
+      await st.addTicket({
+        ...input,
+        games: split.fresh,
+        gameSources,
+        cost: split.fresh.length * COST_PER_GAME,
+      });
+      await syncFeedback(st, drawsRef.current);
+      return { added: split.fresh.length, skipped };
+    },
+    [syncFeedback],
+  );
+
+  const deleteTicket = useCallback(
+    async (id: string) => {
+      const st = storeRef.current;
+      if (!st) throw new Error('저장소가 아직 준비되지 않았습니다.');
+      await st.deleteTicket(id);
+      await syncFeedback(st, drawsRef.current);
+    },
+    [syncFeedback],
+  );
+
+  const setLearningStrength = useCallback(
+    async (value: number) => {
+      const st = storeRef.current;
+      if (!st) throw new Error('저장소가 아직 준비되지 않았습니다.');
+      const current = await st.loadLearningSettings();
+      await st.saveLearningSettings({ ...current, learningStrength: Math.min(1, Math.max(0, value)) });
+      await syncFeedback(st, drawsRef.current);
+    },
+    [syncFeedback],
+  );
+
+  const resetLearning = useCallback(async () => {
+    const st = storeRef.current;
+    if (!st) throw new Error('저장소가 아직 준비되지 않았습니다.');
+    const latest = drawsRef.current.length ? drawsRef.current[drawsRef.current.length - 1].round : 0;
+    await resetFeedbackLoop(st, latest);
+    await syncFeedback(st, drawsRef.current);
+  }, [syncFeedback]);
 
   const dismissDelta = useCallback(() => {
     const latest = drawsRef.current.length ? drawsRef.current[drawsRef.current.length - 1].round : 0;
@@ -139,8 +237,38 @@ export function DataProvider({ children }: { children: ReactNode }) {
       delta,
       dismissDelta,
       reload: () => void load(),
+      tickets,
+      feedbackLogs,
+      profile,
+      learningSettings,
+      feedbackError,
+      addTicket,
+      deleteTicket,
+      setLearningStrength,
+      resetLearning,
     };
-  }, [status, error, draws, report, store, picks, refreshPicks, applyDraws, delta, dismissDelta, load]);
+  }, [
+    status,
+    error,
+    draws,
+    report,
+    store,
+    picks,
+    refreshPicks,
+    applyDraws,
+    delta,
+    dismissDelta,
+    load,
+    tickets,
+    feedbackLogs,
+    profile,
+    learningSettings,
+    feedbackError,
+    addTicket,
+    deleteTicket,
+    setLearningStrength,
+    resetLearning,
+  ]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

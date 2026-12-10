@@ -35,8 +35,9 @@ export const RANK_LABEL: Record<number, string> = {
   5: '5등',
 };
 
-export const MODE_LABEL: Record<'A' | 'B' | 'C', string> = {
+export const MODE_LABEL: Record<'A' | 'B' | 'C' | 'D', string> = {
   A: 'A. 통계 가중치 밸런스',
   B: 'B. 역발상 (Cold Number)',
   C: 'C. 마르코프 전이 확률',
+  D: 'D. 적응형 피드백 앙상블',
 };

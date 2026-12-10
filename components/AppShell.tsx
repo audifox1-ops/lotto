@@ -6,6 +6,7 @@ import { Dashboard } from './Dashboard';
 import { Recommender } from './Recommender';
 import { Lab } from './Lab';
 import { DataManager } from './DataManager';
+import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
 import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
@@ -14,6 +15,7 @@ const TABS = [
   { key: 'dash', label: '통계 대시보드' },
   { key: 'reco', label: '전략적 번호 추천기' },
   { key: 'lab', label: '알고리즘 검증 Lab' },
+  { key: 'feedback', label: '구매 복기 & 자가학습' },
   { key: 'data', label: '데이터 관리 & 보관함' },
 ] as const;
 
@@ -127,8 +129,9 @@ export function AppShell() {
           </nav>
 
           {tab === 'dash' && <Dashboard />}
-          {tab === 'reco' && <Recommender />}
+          {tab === 'reco' && <Recommender onOpenFeedback={() => setTab('feedback')} />}
           {tab === 'lab' && <Lab />}
+          {tab === 'feedback' && <FeedbackLoop />}
           {tab === 'data' && <DataManager />}
         </div>
       )}

@@ -379,7 +379,7 @@ describe('walk-forward validation', () => {
     expect(report.targets).toBe(5);
     expect(report.leakageFree).toBe(true);
     expect(report.markov.ok).toBe(true);
-    expect(report.modes.map((m) => m.label)).toEqual(['A', 'B', 'C', '무작위']);
+    expect(report.modes.map((m) => m.label)).toEqual(['A', 'B', 'C', 'D', '무작위']);
     for (const m of report.modes) {
       expect(m.games).toBe(15);
       expect(m.entropy).toBeGreaterThan(0);

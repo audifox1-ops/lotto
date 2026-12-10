@@ -13,6 +13,7 @@ const SERIES_COLORS: Record<string, string> = {
   A: '#2563eb',
   B: '#7c3aed',
   C: '#10b981',
+  D: '#f59e0b',
   무작위: '#94a3b8',
 };
 
