@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+/* 모바일에서 번호 배지가 줄바꿈되지 않도록 */
+.ball-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+input[type='number'] {
+  -moz-appearance: textfield;
+}

@@ -1,0 +1,192 @@
+import { ballColor, NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
+import { gameMetrics } from './analytics';
+import type { SharePayload } from './types';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const DISCLAIMER = '※ 로또는 매 회차 독립 추첨이며 당첨을 보장하지 않습니다.';
+
+/** 메모 앱 붙여넣기용 일반 텍스트. */
+export function formatMemo(round: number, mode: string, games: number[][]): string {
+  const lines = [`[로또 ${round}회 추천 · 모드 ${mode}]`];
+  games.forEach((nums, i) => lines.push(`게임 ${i + 1}: ${nums.map(pad).join(' - ')}`));
+  lines.push(DISCLAIMER);
+  return lines.join('\n');
+}
+
+/** 카카오톡 붙여넣기용 텍스트 (합계·AC 요약 포함). */
+export function formatKakao(round: number, mode: string, games: number[][]): string {
+  const lines = [`🎱 로또 ${round}회 추천 번호 (모드 ${mode})`, ''];
+  games.forEach((nums, i) => {
+    const m = gameMetrics(nums);
+    lines.push(`${i + 1}️⃣ ${nums.map(pad).join(' · ')}  (합 ${m.sum}, AC ${m.ac})`);
+  });
+  lines.push('', DISCLAIMER);
+  return lines.join('\n');
+}
+
+/** 공유 URL 쿼리 문자열 생성: ?r=1254&m=A&g=4-12-19-27-35-42,... */
+export function encodeSharePayload(p: SharePayload): string {
+  const games = p.games.map((g) => [...g].sort((a, b) => a - b).join('-')).join(',');
+  return `?r=${p.round}&m=${encodeURIComponent(p.mode)}&g=${games}`;
+}
+
+/** 쿼리 문자열을 검증하며 복원한다. 형식이 맞지 않으면 null. */
+export function decodeSharePayload(search: string): SharePayload | null {
+  const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+  const round = Number(params.get('r'));
+  const mode = params.get('m') ?? '';
+  const raw = params.get('g') ?? '';
+  if (!Number.isInteger(round) || round < 1) return null;
+  if (!['A', 'B', 'C', 'manual'].includes(mode)) return null;
+
+  const parts = raw.split(',').filter((s) => s.length > 0);
+  if (parts.length === 0 || parts.length > 10) return null;
+
+  const games: number[][] = [];
+  for (const part of parts) {
+    const nums = part.split('-').map((s) => Number(s));
+    if (nums.length !== PICK_COUNT) return null;
+    if (nums.some((n) => !Number.isInteger(n) || n < NUM_MIN || n > NUM_MAX)) return null;
+    if (new Set(nums).size !== PICK_COUNT) return null;
+    games.push([...nums].sort((a, b) => a - b));
+  }
+  return { round, mode, games };
+}
+
+export function buildShareUrl(origin: string, pathname: string, p: SharePayload): string {
+  return `${origin}${pathname}${encodeSharePayload(p)}`;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG 생성에 실패했습니다.'))), 'image/png');
+  });
+}
+
+function drawBall(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, n: number, filled: boolean) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = filled ? ballColor(n) : '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = filled ? 'rgba(0,0,0,0.25)' : '#94a3b8';
+  ctx.stroke();
+  ctx.fillStyle = '#111827';
+  ctx.font = `bold ${Math.round(r * 0.9)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pad(n), x, y + 2);
+}
+
+/** 모바일 공유용 결과 카드(PNG). 고해상도(2배)로 그린다. */
+export async function renderShareCard(p: SharePayload): Promise<Blob> {
+  const scale = 2;
+  const width = 1080;
+  const height = 420 + p.games.length * 240 + 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('캔버스를 사용할 수 없습니다.');
+  ctx.scale(scale, scale);
+
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  bg.addColorStop(0, '#1e3a8a');
+  bg.addColorStop(1, '#2563eb');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = 'bold 64px system-ui, sans-serif';
+  ctx.fillText(`로또 ${p.round}회 추천`, 60, 120);
+  ctx.font = '36px system-ui, sans-serif';
+  ctx.fillText(`모드 ${p.mode} · 통계 참고용`, 60, 180);
+
+  let y = 300;
+  p.games.forEach((nums, i) => {
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fillRect(40, y - 60, width - 80, 200);
+    ctx.fillStyle = '#1f2937';
+    ctx.font = 'bold 36px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`게임 ${i + 1}`, 70, y - 12);
+    const m = gameMetrics(nums);
+    ctx.font = '26px system-ui, sans-serif';
+    ctx.fillStyle = '#475569';
+    ctx.fillText(`합 ${m.sum} · 홀${m.odd}:짝${m.even} · 저${m.low}:고${m.high} · AC ${m.ac}`, 70, y + 26);
+    nums.forEach((n, j) => drawBall(ctx, 110 + j * 150, y + 88, 52, n, true));
+    y += 240;
+  });
+
+  ctx.fillStyle = '#dbeafe';
+  ctx.font = '28px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(DISCLAIMER, width / 2, height - 60);
+  return canvasToBlob(canvas);
+}
+
+/**
+ * 로또 용지 형태의 7x7 OMR 가이드(PNG). 번호 1~45 를 행 우선으로 배치하고,
+ * 추천 번호는 빨간 원으로 칠해 표시한다. 게임마다 한 장씩 세로로 쌓는다.
+ */
+export async function renderOmrSheet(games: number[][], round: number): Promise<Blob> {
+  const cell = 96;
+  const margin = 60;
+  const titleH = 120;
+  const gridH = 7 * cell;
+  const blockH = titleH + gridH + 60;
+  const width = margin * 2 + 7 * cell;
+  const height = blockH * games.length + margin;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('캔버스를 사용할 수 없습니다.');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  games.forEach((nums, gi) => {
+    const top = margin / 2 + gi * blockH;
+    ctx.fillStyle = '#111827';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.fillText(`${round}회 · 게임 ${gi + 1}`, margin, top + 60);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(margin - 10, top + titleH - 10, 7 * cell + 20, gridH + 20);
+
+    const chosen = new Set(nums);
+    for (let n = NUM_MIN; n <= NUM_MAX; n++) {
+      const idx = n - 1;
+      const row = Math.floor(idx / 7);
+      const col = idx % 7;
+      const cx = margin + col * cell + cell / 2;
+      const cy = top + titleH + row * cell + cell / 2;
+      const r = cell * 0.36;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (chosen.has(n)) {
+        ctx.fillStyle = '#e11d48';
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#475569';
+        ctx.stroke();
+        ctx.fillStyle = '#334155';
+      }
+      ctx.font = 'bold 30px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pad(n), cx, cy + 1);
+    }
+  });
+
+  return canvasToBlob(canvas);
+}

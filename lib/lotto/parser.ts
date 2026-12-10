@@ -1,0 +1,279 @@
+import Papa from 'papaparse';
+import * as XLSX from 'xlsx';
+import { NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
+import type { DataReport, Draw } from './types';
+
+export class LottoDataError extends Error {}
+
+export class ColumnMappingError extends LottoDataError {
+  readonly missing: string[];
+  readonly columns: string[];
+
+  constructor(missing: string[], columns: string[]) {
+    super(`필수 컬럼을 찾지 못했습니다: ${missing.join(', ')}`);
+    this.missing = missing;
+    this.columns = columns;
+  }
+}
+
+const RANK_KEYS = ['first', 'second', 'third', 'fourth', 'fifth'] as const;
+const RANK_KO = ['1등', '2등', '3등', '4등', '5등'];
+
+/** 표준 컬럼 -> 별칭 목록. 비교 시 공백·밑줄·하이픈을 무시하고 대소문자를 구분하지 않는다. */
+const ALIAS_GROUPS: Record<string, string[]> = {
+  round: ['회차', 'round', 'drwNo', '회차번호', '추첨회차'],
+  date: ['drwNoDate', '날짜', '추첨일', '추첨일자', 'date', 'drawDate'],
+  bonus: ['bonus', '보너스', '보너스번호', 'bnusNo', 'bonusNo'],
+  totSellamnt: ['totSellamnt', '총판매금액', 'totalSales'],
+};
+for (let i = 1; i <= PICK_COUNT; i++) {
+  ALIAS_GROUPS[`n${i}`] = [`n${i}`, `No${i}`, `번호${i}`, `num${i}`, `drwtNo${i}`, `${i}번`];
+}
+RANK_KEYS.forEach((key, idx) => {
+  ALIAS_GROUPS[`${key}Winamnt`] = [`${key}Winamnt`, `${RANK_KO[idx]}당첨금`];
+  ALIAS_GROUPS[`${key}PrzwnerCo`] = [`${key}PrzwnerCo`, `${RANK_KO[idx]}당첨자수`];
+});
+
+export const REQUIRED_COLUMNS = ['round', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'bonus'];
+
+export function normalizeHeader(name: string): string {
+  return name.trim().replace(/[\s_-]+/g, '').toLowerCase();
+}
+
+const LOOKUP = new Map<string, string>();
+for (const [std, aliases] of Object.entries(ALIAS_GROUPS)) {
+  LOOKUP.set(normalizeHeader(std), std);
+  for (const alias of aliases) {
+    if (!LOOKUP.has(normalizeHeader(alias))) LOOKUP.set(normalizeHeader(alias), std);
+  }
+}
+
+/** 원본 헤더 목록을 표준 컬럼명으로 대응시킨다. 수동 매핑이 자동 매핑보다 우선한다. */
+export function resolveMapping(headers: string[], manual: Record<string, string> = {}): Record<string, string> {
+  const mapping: Record<string, string> = {};
+  for (const header of headers) {
+    const std = LOOKUP.get(normalizeHeader(header));
+    if (std !== undefined && !(std in mapping)) mapping[std] = header;
+  }
+  for (const [std, original] of Object.entries(manual)) {
+    if (std in ALIAS_GROUPS && headers.includes(original)) mapping[std] = original;
+  }
+  const missing = REQUIRED_COLUMNS.filter((col) => !(col in mapping));
+  if (missing.length > 0) throw new ColumnMappingError(missing, headers);
+  return mapping;
+}
+
+/** 과학적 표기법(1.15E+11), 천 단위 콤마, 빈 값을 안전하게 숫자로 바꾼다. 실패하면 null. */
+export function parseNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/,/g, '').trim();
+  if (cleaned === '' || cleaned === '-' || cleaned.toLowerCase() === 'nan') return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizeDate(value: unknown): string | null {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  return match ? `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}` : null;
+}
+
+/** 번호 6개와 보너스로 Draw 를 만든다. 번호는 오름차순으로 정렬한다. */
+export function makeDraw(input: {
+  round: number;
+  date?: string | null;
+  numbers: number[];
+  bonus: number;
+  winAmounts?: (number | null)[];
+  winners?: (number | null)[];
+  totalSales?: number | null;
+}): Draw {
+  return {
+    round: input.round,
+    date: input.date ?? null,
+    numbers: [...input.numbers].sort((a, b) => a - b),
+    bonus: input.bonus,
+    winAmounts: input.winAmounts ?? [null, null, null, null, null],
+    winners: input.winners ?? [null, null, null, null, null],
+    totalSales: input.totalSales ?? null,
+  };
+}
+
+/** 원본 행 목록을 정제된 Draw 목록(회차 오름차순)으로 바꾼다. 탈락 사유는 report.dropped 에 센다. */
+export function normalizeRows(
+  rows: Record<string, unknown>[],
+  headers: string[],
+  source: string,
+  manual: Record<string, string> = {},
+): { draws: Draw[]; report: DataReport } {
+  const mapping = resolveMapping(headers, manual);
+  const dropped: Record<string, number> = {};
+  const bump = (reason: string) => {
+    dropped[reason] = (dropped[reason] ?? 0) + 1;
+  };
+  const get = (row: Record<string, unknown>, std: string): unknown =>
+    mapping[std] !== undefined ? row[mapping[std]] : undefined;
+
+  const seen = new Set<number>();
+  const draws: Draw[] = [];
+
+  for (const row of rows) {
+    const roundRaw = parseNumber(get(row, 'round'));
+    const numRaw = Array.from({ length: PICK_COUNT }, (_, i) => parseNumber(get(row, `n${i + 1}`)));
+    const bonusRaw = parseNumber(get(row, 'bonus'));
+
+    if (roundRaw === null || bonusRaw === null || numRaw.some((v) => v === null)) {
+      bump('결측치 또는 숫자가 아닌 값');
+      continue;
+    }
+    const values = numRaw as number[];
+    if (!Number.isInteger(roundRaw) || !Number.isInteger(bonusRaw) || values.some((v) => !Number.isInteger(v))) {
+      bump('정수가 아닌 값');
+      continue;
+    }
+    if (roundRaw <= 0 || bonusRaw < NUM_MIN || bonusRaw > NUM_MAX || values.some((v) => v < NUM_MIN || v > NUM_MAX)) {
+      bump(`번호 범위 초과 (${NUM_MIN}~${NUM_MAX} 아님)`);
+      continue;
+    }
+    if (new Set(values).size !== PICK_COUNT) {
+      bump('본번호 중복');
+      continue;
+    }
+    if (values.includes(bonusRaw)) {
+      bump('보너스 번호가 본번호와 중복');
+      continue;
+    }
+    if (seen.has(roundRaw)) {
+      bump('회차 중복');
+      continue;
+    }
+    seen.add(roundRaw);
+
+    draws.push(
+      makeDraw({
+        round: roundRaw,
+        date: normalizeDate(get(row, 'date')),
+        numbers: values,
+        bonus: bonusRaw,
+        winAmounts: RANK_KEYS.map((key) => parseNumber(get(row, `${key}Winamnt`))),
+        winners: RANK_KEYS.map((key) => parseNumber(get(row, `${key}PrzwnerCo`))),
+        totalSales: parseNumber(get(row, 'totSellamnt')),
+      }),
+    );
+  }
+
+  if (draws.length === 0) {
+    throw new LottoDataError('유효한 행이 없습니다. 컬럼 매핑과 데이터 값을 확인하세요.');
+  }
+  draws.sort((a, b) => a.round - b.round);
+  return {
+    draws,
+    report: { source, sourceRows: rows.length, validRows: draws.length, dropped, mapping },
+  };
+}
+
+/** UTF-8 을 먼저 시도하고, 실패하면 EUC-KR 라벨로 디코딩한다. (브라우저의 euc-kr 은 CP949 를 포함) */
+export function decodeBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '');
+  } catch {
+    return new TextDecoder('euc-kr').decode(bytes);
+  }
+}
+
+export function detectDelimiter(line: string): string {
+  const candidates = ['\t', ',', ';', '|'];
+  let best = ',';
+  let bestCount = 0;
+  for (const sep of candidates) {
+    const count = line.split(sep).length - 1;
+    if (count > bestCount) {
+      best = sep;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+export function parseDelimitedText(
+  text: string,
+  source: string,
+  manual: Record<string, string> = {},
+): { draws: Draw[]; report: DataReport } {
+  const firstLine = text.split(/\r?\n/).find((line) => line.trim().length > 0) ?? '';
+  const delimiter = detectDelimiter(firstLine);
+  const result = Papa.parse<Record<string, unknown>>(text, {
+    header: true,
+    delimiter,
+    skipEmptyLines: true,
+    transformHeader: (header: string) => header.trim(),
+  });
+  const headers = result.meta.fields ?? [];
+  return normalizeRows(result.data, headers, source, manual);
+}
+
+export function parseWorkbook(
+  data: ArrayBuffer,
+  source: string,
+  manual: Record<string, string> = {},
+): { draws: Draw[]; report: DataReport } {
+  const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw new LottoDataError('엑셀 파일에 시트가 없습니다.');
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[sheetName], {
+    defval: null,
+    raw: true,
+  });
+  if (rows.length === 0) throw new LottoDataError('엑셀 파일에 데이터 행이 없습니다.');
+  return normalizeRows(rows, Object.keys(rows[0]), source, manual);
+}
+
+/** 파일 이름의 확장자로 형식을 정해 파싱한다. */
+export function parseLottoFile(
+  name: string,
+  data: ArrayBuffer,
+  manual: Record<string, string> = {},
+): { draws: Draw[]; report: DataReport } {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  if (ext === 'xlsx' || ext === 'xlsm' || ext === 'xls') return parseWorkbook(data, name, manual);
+  if (ext !== 'csv' && ext !== 'tsv' && ext !== 'txt') {
+    throw new LottoDataError(`지원하지 않는 파일 형식입니다: .${ext}`);
+  }
+  return parseDelimitedText(decodeBytes(new Uint8Array(data)), name, manual);
+}
+
+/** 같은 회차는 overrides 가 이긴다. 결과는 회차 오름차순. */
+export function mergeDraws(base: Draw[], overrides: Draw[]): Draw[] {
+  const map = new Map<number, Draw>();
+  for (const draw of base) map.set(draw.round, draw);
+  for (const draw of overrides) map.set(draw.round, draw);
+  return [...map.values()].sort((a, b) => a.round - b.round);
+}
+
+/** 직접 입력한 회차의 유효성 검사. 오류 메시지 목록을 반환한다 (빈 배열이면 통과). */
+export function validateManualDraw(round: number, numbers: number[], bonus: number): string[] {
+  const errors: string[] = [];
+  if (!Number.isInteger(round) || round <= 0) errors.push('회차는 1 이상의 정수여야 합니다.');
+  if (numbers.length !== PICK_COUNT) errors.push('본번호는 6개여야 합니다.');
+  if (numbers.some((n) => !Number.isInteger(n) || n < NUM_MIN || n > NUM_MAX)) {
+    errors.push(`번호는 ${NUM_MIN}~${NUM_MAX} 사이의 정수여야 합니다.`);
+  }
+  if (new Set(numbers).size !== numbers.length) errors.push('본번호에 중복이 있습니다.');
+  if (!Number.isInteger(bonus) || bonus < NUM_MIN || bonus > NUM_MAX) {
+    errors.push(`보너스 번호는 ${NUM_MIN}~${NUM_MAX} 사이의 정수여야 합니다.`);
+  } else if (numbers.includes(bonus)) {
+    errors.push('보너스 번호가 본번호와 중복됩니다.');
+  }
+  return errors;
+}
+
+export function parseLottoText(text: string, source: string, manual: Record<string, string> = {}) {
+  return parseDelimitedText(text, source, manual);
+}

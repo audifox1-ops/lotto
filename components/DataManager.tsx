@@ -1,0 +1,362 @@
+'use client';
+
+import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { drawsToCsv, drawsToXlsxBlob, textBlob } from '@/lib/lotto/export';
+import { gradePicks } from '@/lib/lotto/grading';
+import { RANK_LABEL } from '@/lib/lotto/constants';
+import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser';
+import { fetchNewDraws } from '@/lib/sync';
+import type { Draw } from '@/lib/lotto/types';
+import { errorMessage, useData } from './DataProvider';
+import { Badge, BallRow, Button, Card, ErrorText, Stat, downloadBlob, useToast } from './ui';
+
+const INPUT = 'rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
+
+function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
+  const { latestRound, drawsByRound, applyDraws } = useData();
+  const [round, setRound] = useState(latestRound + 1);
+  const [date, setDate] = useState('');
+  const [nums, setNums] = useState<string[]>(['', '', '', '', '', '']);
+  const [bonus, setBonus] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit() {
+    const numbers = nums.map((s) => Number(s));
+    const bonusNum = Number(bonus);
+    const problems = validateManualDraw(round, numbers, bonusNum);
+    setErrors(problems);
+    if (problems.length > 0) return;
+
+    // 같은 회차가 이미 있으면 당첨금·판매금 정보는 유지하고 번호만 바꾼다.
+    const existing: Draw | undefined = drawsByRound.get(round);
+    const draw = makeDraw({
+      round,
+      date: date || existing?.date || null,
+      numbers,
+      bonus: bonusNum,
+      winAmounts: existing?.winAmounts,
+      winners: existing?.winners,
+      totalSales: existing?.totalSales ?? null,
+    });
+    setBusy(true);
+    try {
+      const r = await applyDraws([draw]);
+      onSaved(`${round}회 저장 완료 (신규 ${r.added}, 수정 ${r.updated})`);
+      setNums(['', '', '', '', '', '']);
+      setBonus('');
+      setRound(round + 1);
+    } catch (e) {
+      setErrors([errorMessage(e)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-xs text-slate-600">
+          회차
+          <input type="number" className={`${INPUT} w-24`} value={round} onChange={(e) => setRound(Number(e.target.value))} />
+        </label>
+        <label className="flex flex-col text-xs text-slate-600">
+          추첨일 (선택)
+          <input type="date" className={INPUT} value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        {nums.map((v, i) => (
+          <label key={i} className="flex flex-col text-xs text-slate-600">
+            번호 {i + 1}
+            <input
+              type="number"
+              min={1}
+              max={45}
+              className={`${INPUT} w-16`}
+              value={v}
+              onChange={(e) => setNums((arr) => arr.map((x, j) => (j === i ? e.target.value : x)))}
+            />
+          </label>
+        ))}
+        <label className="flex flex-col text-xs text-slate-600">
+          보너스
+          <input type="number" min={1} max={45} className={`${INPUT} w-16`} value={bonus} onChange={(e) => setBonus(e.target.value)} />
+        </label>
+      </div>
+      <Button variant="primary" onClick={onSubmit} disabled={busy}>
+        {busy ? '저장 중…' : '회차 저장'}
+      </Button>
+      {errors.map((e) => (
+        <ErrorText key={e}>{e}</ErrorText>
+      ))}
+    </div>
+  );
+}
+
+function PickBoard() {
+  const { picks, drawsByRound, store, refreshPicks } = useData();
+  const { rows, summary } = useMemo(() => gradePicks(picks, drawsByRound), [picks, drawsByRound]);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onDelete(id: string) {
+    if (!store) return;
+    if (!window.confirm('이 보관 항목을 삭제할까요? 삭제하면 되돌릴 수 없습니다.')) return;
+    try {
+      await store.deletePick(id);
+      await refreshPicks();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="채점된 게임 수" value={summary.games.toLocaleString('ko-KR')} hint="대상 회차 추첨 결과가 있는 게임" />
+        <Stat label="총 구매 비용" value={`${summary.cost.toLocaleString('ko-KR')}원`} />
+        <Stat label="가상 당첨금 합계" value={`${summary.prize.toLocaleString('ko-KR')}원`} />
+        <Stat
+          label="가상 수익률 (ROI)"
+          value={`${summary.roiPercent.toFixed(1)}%`}
+          hint="(당첨금 − 비용) ÷ 비용. 1인 당첨금 기준 가상 계산"
+        />
+      </div>
+      <div className="flex flex-wrap gap-2 text-xs">
+        {summary.rankCounts.map((c, rank) => (
+            <Badge key={rank} tone={rank === 0 ? 'slate' : 'green'}>
+              {RANK_LABEL[rank] ?? `${rank}등`} {c}게임
+            </Badge>
+          ))}
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-slate-500">
+          보관함이 비어 있습니다. “전략적 번호 추천기”에서 결과를 보관함에 저장할 수 있습니다.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="border-b border-slate-200 text-xs text-slate-500">
+              <tr>
+                <th className="py-2 pr-3">대상 회차</th>
+                <th className="py-2 pr-3">모드</th>
+                <th className="py-2 pr-3">번호</th>
+                <th className="py-2 pr-3">결과</th>
+                <th className="py-2 pr-3">당첨금</th>
+                <th className="py-2 pr-3">저장일</th>
+                <th className="py-2 pr-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.pick.id} className="border-b border-slate-100">
+                  <td className="py-2 pr-3 font-semibold">{r.pick.targetRound}회</td>
+                  <td className="py-2 pr-3">{r.pick.mode}</td>
+                  <td className="py-2 pr-3">
+                    <BallRow numbers={r.pick.numbers} size="sm" />
+                  </td>
+                  <td className="py-2 pr-3">
+                    {r.status === 'pending' ? (
+                      <Badge tone="amber">추첨 전</Badge>
+                    ) : (
+                      <span className="text-xs">
+                        {RANK_LABEL[r.grade!.rank] ?? '낙첨'} · {r.grade!.matches}개 일치
+                        {r.grade!.bonusHit ? ' + 보너스' : ''}
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 pr-3">{r.status === 'graded' ? `${r.prize.toLocaleString('ko-KR')}원` : '-'}</td>
+                  <td className="py-2 pr-3 text-xs text-slate-500">{new Date(r.pick.createdAt).toLocaleDateString('ko-KR')}</td>
+                  <td className="py-2 pr-3">
+                    <Button variant="danger" onClick={() => onDelete(r.pick.id)}>
+                      삭제
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+export function DataManager() {
+  const { draws, latestRound, report, store, applyDraws, picks } = useData();
+  const [toast, notify] = useToast();
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  async function onSync() {
+    setSyncing(true);
+    setSyncError(null);
+    setSyncMsg(null);
+    try {
+      const res = await fetchNewDraws(latestRound);
+      if (res.draws.length > 0) {
+        const r = await applyDraws(res.draws);
+        setSyncMsg(`${res.draws.length}개 회차를 가져와 반영했습니다 (신규 ${r.added}, 수정 ${r.updated}).`);
+      } else if (res.stopped === 'end') {
+        setSyncMsg('이미 최신 회차입니다. 새로 추첨된 회차가 없습니다.');
+      }
+      if (res.stopped === 'error') setSyncError(res.error ?? '동기화 중 오류가 발생했습니다.');
+    } catch (e) {
+      setSyncError(errorMessage(e));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleFile(file: File) {
+    setFileError(null);
+    setFileMsg(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const parsed = parseLottoFile(file.name, buf, {});
+      const r = await applyDraws(parsed.draws);
+      const dropped = Object.entries(parsed.report.dropped)
+        .map(([reason, n]) => `${reason} ${n}행`)
+        .join(', ');
+      setFileMsg(
+        `${file.name}: 원본 ${parsed.report.sourceRows}행 중 ${parsed.report.validRows}행 반영 (신규 ${r.added}, 수정 ${r.updated})` +
+          (dropped ? ` · 제외: ${dropped}` : ''),
+      );
+    } catch (e) {
+      setFileError(errorMessage(e));
+    }
+  }
+
+  function onDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file) void handleFile(file);
+  }
+
+  function downloadDraws(kind: 'xlsx' | 'csv') {
+    if (kind === 'xlsx') {
+      downloadBlob(drawsToXlsxBlob(draws), `lotto-draws-${latestRound}.xlsx`);
+    } else {
+      downloadBlob(textBlob(drawsToCsv(draws)), `lotto-draws-${latestRound}.csv`);
+    }
+  }
+
+  function downloadPicks() {
+    const blob = new Blob([JSON.stringify(picks, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `lotto-picks-${new Date().toISOString().slice(0, 10)}.json`);
+  }
+
+  async function onSeed() {
+    if (!store) return;
+    setSeeding(true);
+    try {
+      await store.upsertDraws(draws);
+      notify(`${draws.length.toLocaleString('ko-KR')}개 회차를 Supabase에 업로드했습니다.`);
+    } catch (e) {
+      notify(errorMessage(e));
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card title="데이터 현황">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="총 회차 수" value={draws.length.toLocaleString('ko-KR')} />
+          <Stat label="최신 회차" value={`${latestRound}회`} />
+          <Stat label="저장소" value={store?.info.label ?? '-'} />
+          <Stat label="기본 데이터 원본 행" value={report ? report.sourceRows.toLocaleString('ko-KR') : '-'} hint={report?.source} />
+        </div>
+      </Card>
+
+      <Card title="1. 최신 회차 동기화 (동행복권)">
+        <div className="space-y-2">
+          <p className="text-sm text-slate-600">
+            {latestRound}회 다음 회차부터 추첨된 회차를 동행복권에서 가져옵니다. 서버에서 5초 시간 제한으로 조회합니다.
+          </p>
+          <Button variant="primary" onClick={onSync} disabled={syncing}>
+            {syncing ? '동기화 중…' : '최신 회차 동기화'}
+          </Button>
+          {syncMsg && <p className="text-sm font-semibold text-emerald-700">{syncMsg}</p>}
+          {syncError && <ErrorText>{syncError}</ErrorText>}
+        </div>
+      </Card>
+
+      <Card title="2. 회차 직접 입력">
+        <ManualDrawForm onSaved={(msg) => notify(msg)} />
+      </Card>
+
+      <Card title="3. 파일 업로드 (병합)">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click();
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={onDrop}
+          className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center text-sm transition ${
+            dragOver ? 'border-blue-500 bg-blue-50' : 'border-slate-300 bg-slate-50 hover:border-blue-400'
+          }`}
+        >
+          파일을 여기로 끌어놓거나 클릭해서 선택하세요 (.csv, .tsv, .txt, .xlsx)
+          <p className="mt-1 text-xs text-slate-500">같은 회차가 있으면 업로드한 값으로 덮어씁니다.</p>
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleFile(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
+        {fileMsg && <p className="mt-2 text-sm font-semibold text-emerald-700">{fileMsg}</p>}
+        {fileError && <div className="mt-2"><ErrorText>{fileError}</ErrorText></div>}
+      </Card>
+
+      <Card title="백업 · 내보내기">
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => downloadDraws('xlsx')}>회차 데이터 xlsx</Button>
+          <Button onClick={() => downloadDraws('csv')}>회차 데이터 csv</Button>
+          <Button onClick={downloadPicks}>보관함 JSON 백업</Button>
+        </div>
+        <div className="mt-3 border-t border-slate-200 pt-3">
+          {store?.info.mode === 'supabase' ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button onClick={onSeed} disabled={seeding}>
+                {seeding ? '업로드 중…' : '현재 데이터 전체를 Supabase에 업로드(시딩)'}
+              </Button>
+              <span className="text-xs text-slate-500">회차 번호를 기준으로 덮어쓰기(upsert)합니다.</span>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Supabase 환경 변수가 설정되지 않아 현재 브라우저에 저장 중입니다. 시딩은 Supabase 연동 시 표시됩니다.
+            </p>
+          )}
+        </div>
+      </Card>
+
+      <Card title="4. 내 보관함 · 채점 대시보드">
+        <PickBoard />
+      </Card>
+
+      {toast}
+    </div>
+  );
+}

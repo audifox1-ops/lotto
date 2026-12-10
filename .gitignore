@@ -1,4 +1,11 @@
-# Python
+# Node / Next.js
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Python (legacy_streamlit 보관본 등)
 __pycache__/
 *.py[cod]
 .venv/
@@ -7,15 +14,17 @@ env/
 
 # Test / tool caches
 .pytest_cache/
+.vitest/
 .ruff_cache/
 .mypy_cache/
 
 # Streamlit local secrets (never commit)
 .streamlit/secrets.toml
 
-# Environment files
+# Environment files: 실제 값이 든 파일만 제외하고, 예시 파일은 커밋합니다.
 .env
 .env.*
+!.env.example
 
 # OS / editor
 .DS_Store
