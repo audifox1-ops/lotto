@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>로또 6/45 통계 분석 & 번호 추천</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>🎱 로또 6/45 통계 분석 &amp; 번호 추천</h1>
+      <p class="subtitle">역대 당첨 데이터의 빈도·미출현·조합 패턴을 분석하고, 조건을 맞춘 번호 세트를 만듭니다.</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 데이터 입력 -->
+    <section class="card" id="data-panel">
+      <h2>📂 데이터</h2>
+      <div class="source-row" role="radiogroup" aria-label="데이터 소스">
+        <label><input type="radio" name="source" value="default" checked /> 기본 데이터 (저장소 파일)</label>
+        <label><input type="radio" name="source" value="upload" /> 파일 업로드</label>
+        <label><input type="radio" name="source" value="demo" /> 데모 (가상 데이터)</label>
+      </div>
+      <div id="upload-box" class="inline" hidden>
+        <input type="file" id="file-input" accept=".xlsx,.xlsm,.csv,.tsv,.txt" />
+        <span class="hint">최대 3MB · xlsx / csv / tsv / txt</span>
+      </div>
+      <div id="demo-box" class="inline" hidden>
+        <button type="button" id="demo-regen" class="btn ghost">🧪 데모 데이터 다시 생성</button>
+        <span class="hint">실제 당첨 번호가 아닌 무작위 가상 데이터입니다. 기능 점검용입니다.</span>
+      </div>
+      <p id="data-status" class="status" role="status"></p>
+      <div id="mapping" class="mapping" hidden></div>
+      <details id="report-box" hidden>
+        <summary>정제 리포트 · 컬럼 매핑 · 미리보기</summary>
+        <div id="report-body"></div>
+        <div class="table-wrap"><table id="preview-table"></table></div>
+      </details>
+    </section>
+
+    <!-- 탭 -->
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab active" data-tab="tab-dash" role="tab">1. 통계 대시보드</button>
+      <button type="button" class="tab" data-tab="tab-reco" role="tab">2. 번호 추천기</button>
+      <button type="button" class="tab" data-tab="tab-guide" role="tab">3. 안내</button>
+    </nav>
+
+    <!-- 1. 대시보드 -->
+    <section id="tab-dash" class="tabpanel">
+      <div class="card">
+        <div class="controls">
+          <label>시작 회차 <input type="number" id="round-from" min="1" /></label>
+          <label>끝 회차 <input type="number" id="round-to" min="1" /></label>
+          <label class="check"><input type="checkbox" id="freq-bonus" /> 보너스 번호 포함 집계</label>
+          <label>최근 N회차 <input type="number" id="recent-n" min="1" max="200" value="15" /></label>
+          <label>Top / Bottom N <input type="number" id="top-n" min="1" max="45" value="10" /></label>
+        </div>
+        <p id="dash-error" class="error" role="alert"></p>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi"><span>분석 회차 수</span><strong id="kpi-draws">-</strong></div>
+        <div class="kpi"><span>최신 회차</span><strong id="kpi-latest">-</strong></div>
+        <div class="kpi"><span>합계 평균 μ</span><strong id="kpi-mean">-</strong></div>
+        <div class="kpi"><span>합계 표준편차 σ</span><strong id="kpi-std">-</strong></div>
+        <div class="kpi"><span>AC 평균</span><strong id="kpi-ac">-</strong></div>
+      </div>
+
+      <div class="card">
+        <h3>출현 빈도</h3>
+        <div id="chart-freq" class="chart"></div>
+        <div class="two-col">
+          <div><h4>최다 출현 Top N</h4><div class="table-wrap"><table id="tbl-top"></table></div></div>
+          <div><h4>최소 출현 Bottom N</h4><div class="table-wrap"><table id="tbl-bottom"></table></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>미출현 주기 (Cold Numbers)</h3>
+        <div id="chart-gap" class="chart"></div>
+        <p id="absent-text" class="hint"></p>
+        <h4>미출현 기간이 가장 긴 번호 Top 10</h4>
+        <div class="table-wrap"><table id="tbl-longest"></table></div>
+      </div>
+
+      <div class="card">
+        <h3>조합 패턴</h3>
+        <div class="grid-2">
+          <div id="chart-oe" class="chart small"></div>
+          <div id="chart-lh" class="chart small"></div>
+          <div>
+            <div id="chart-sum" class="chart small"></div>
+            <p id="sum-caption" class="hint"></p>
+          </div>
+          <div id="chart-cons" class="chart small"></div>
+          <div>
+            <div id="chart-digit" class="chart small"></div>
+            <p id="digit-caption" class="hint"></p>
+          </div>
+          <div>
+            <div id="chart-ac" class="chart small"></div>
+            <p class="hint">AC = 6개 번호 쌍 차이의 고유값 개수 − 5. 역사적으로 낮은 AC(0~6) 조합은 드뭅니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 추천기 -->
+    <section id="tab-reco" class="tabpanel" hidden>
+      <div class="card">
+        <h3>추천 설정</h3>
+        <div class="controls">
+          <label>생성 게임 수
+            <select id="n-games">
+              <option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option>
+              <option>6</option><option>7</option><option>8</option><option>9</option><option>10</option>
+            </select>
+          </label>
+          <fieldset class="modes">
+            <legend>추천 모드</legend>
+            <label><input type="radio" name="mode" value="A" checked /> A. 통계 가중치 밸런스</label>
+            <label><input type="radio" name="mode" value="B" /> B. 역발상 (Cold Number)</label>
+            <label><input type="radio" name="mode" value="C" /> C. 마르코프 전이 확률</label>
+          </fieldset>
+          <label class="check"><input type="checkbox" id="reco-bonus" /> 보너스 번호를 빈도/미출현 계산에 포함 (모드 A·B)</label>
+        </div>
+
+        <div id="params-a" class="params">
+          <label>빈도 가중 비율 <span id="fw-val">0.50</span>
+            <input type="range" id="freq-weight" min="0" max="1" step="0.05" value="0.5" />
+          </label>
+          <p class="hint">나머지 비율은 미출현 주기 가중치에 사용됩니다.</p>
+        </div>
+        <div id="params-b" class="params" hidden>
+          <fieldset>
+            <legend>가중치 함수</legend>
+            <label><input type="radio" name="cold-scheme" value="sqrt" checked /> 제곱근 sqrt(gap+1)</label>
+            <label><input type="radio" name="cold-scheme" value="exp" /> 지수 exp(gap/τ)</label>
+          </fieldset>
+          <label>지수 스케일 τ <span id="tau-val">5.0</span>
+            <input type="range" id="cold-tau" min="1" max="30" step="0.5" value="5" disabled />
+          </label>
+        </div>
+        <div id="params-c" class="params" hidden>
+          <label>라플라스 스무딩 값
+            <input type="number" id="smoothing" min="0.01" max="10" step="0.5" value="1" />
+          </label>
+          <label>직전 회차 유사도 가중 <span id="boost-val">0.0</span> (0 = 끔)
+            <input type="range" id="similarity" min="0" max="5" step="0.1" value="0" />
+          </label>
+          <p class="hint">모드 C는 본번호 전이만 사용합니다 (보너스 제외).</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>고정수 · 제외수</h3>
+        <p class="hint">번호를 눌러 고정수(포함, 최대 5개)와 제외수(제외, 최대 38개)를 고릅니다. 두 목록이 겹치면 생성할 수 없습니다.</p>
+        <div class="two-col">
+          <div>
+            <h4>고정수 <span id="fixed-count" class="count">0/5</span></h4>
+            <div id="grid-fixed" class="ball-grid"></div>
+          </div>
+          <div>
+            <h4>제외수 <span id="excluded-count" class="count">0/38</span></h4>
+            <div id="grid-excluded" class="ball-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <details>
+          <summary>⚙️ 조합 필터 설정 (기본값: 역대 합계 μ±σ, 홀짝/고저 1~5, AC≥7, 연번 2쌍 이하)</summary>
+          <div class="controls filters">
+            <label>합계 최소 <input type="number" id="sum-min" /></label>
+            <label>합계 최대 <input type="number" id="sum-max" /></label>
+            <label>홀수 최소 <input type="number" id="odd-min" min="0" max="6" value="1" /></label>
+            <label>홀수 최대 <input type="number" id="odd-max" min="0" max="6" value="5" /></label>
+            <label>저번호(1~22) 최소 <input type="number" id="low-min" min="0" max="6" value="1" /></label>
+            <label>저번호(1~22) 최대 <input type="number" id="low-max" min="0" max="6" value="5" /></label>
+            <label>AC 최소 <input type="number" id="min-ac" min="0" max="10" value="7" /> <span class="hint">0 = 제한 없음</span></label>
+            <label>연번 쌍 최대 <input type="number" id="max-consec" min="0" max="5" value="2" /> <span class="hint">5 = 제한 없음</span></label>
+            <label>최대 재시도 max_iter <input type="number" id="max-iter" min="1" max="100000" value="10000" /></label>
+          </div>
+        </details>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="generate" class="btn primary">🎲 번호 생성</button>
+        <span id="reco-status" class="hint"></span>
+      </div>
+      <div id="reco-errors"></div>
+
+      <div id="reco-output" hidden>
+        <div id="reco-summary" class="hint"></div>
+        <div id="reco-warning"></div>
+        <div id="games"></div>
+        <div class="table-wrap"><table id="tbl-games"></table></div>
+        <div class="actions">
+          <button type="button" id="dl-xlsx" class="btn ghost">📥 엑셀(.xlsx) 다운로드</button>
+          <button type="button" id="dl-txt" class="btn ghost">📥 텍스트(.txt) 다운로드</button>
+        </div>
+      </div>
+      <p id="reco-empty" class="hint">설정을 마친 뒤 ‘번호 생성’을 누르세요.</p>
+    </section>
+
+    <!-- 3. 안내 -->
+    <section id="tab-guide" class="tabpanel" hidden>
+      <div class="card">
+        <h3>데이터 형식</h3>
+        <ul>
+          <li>필수 컬럼: <code>회차</code>, <code>n1</code>~<code>n6</code>, <code>bonus</code> (선택: <code>drwNoDate</code>, 당첨금·당첨자수, <code>totSellamnt</code>)</li>
+          <li>자동 인식 별칭: <code>drwNo</code>, <code>No1</code>~<code>No6</code>, <code>번호1</code>~<code>번호6</code>, <code>보너스</code> 등. 인식되지 않으면 데이터 패널에서 직접 지정합니다.</li>
+          <li>지원 형식: .xlsx, .csv, .tsv, .txt (구분자와 UTF-8·CP949 인코딩은 자동 판별)</li>
+          <li>내림차순 데이터도 회차 기준 오름차순으로 정렬한 뒤 분석합니다.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>추천 알고리즘</h3>
+        <ul>
+          <li><b>모드 A (통계 가중치 밸런스)</b>: 빈도 비율 × (출현 횟수+1)과 미출현 주기 비율 × (미출현 회차+1)을 혼합한 가중치로 비복원 추출합니다.</li>
+          <li><b>모드 B (역발상 Cold)</b>: 미출현 회차에 sqrt(gap+1) 또는 exp(gap/τ)를 적용해 오래 나오지 않은 번호에 가중치를 줍니다.</li>
+          <li><b>모드 C (마르코프 전이)</b>: 연속 두 회차 사이의 45×45 전이 행렬(라플라스 스무딩)로 직전 회차 번호에서 다음 회차 출현 확률을 구합니다.</li>
+          <li>모든 모드는 합계 μ±σ, 홀짝·고저 극단 제외, AC≥7, 연번 2쌍 이하 필터를 통과한 조합만 채택합니다 (설정으로 변경 가능).</li>
+          <li>조건을 만족하는 조합을 max_iter 회 안에 못 찾으면 필터를 단계적으로 완화하고, 완화 단계를 화면에 표시합니다.</li>
+        </ul>
+      </div>
+      <div class="card warning-card">
+        <h3>중요 고지</h3>
+        <p>로또 6/45는 매 회차 독립적으로 추첨되는 무작위 시행입니다. 과거 통계가 미래 당첨 확률을 높이지 않으며, 이 서비스의 추천은 오락·참고 목적입니다.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>데이터는 요청마다 서버에서 읽고 저장하지 않습니다. 기본 데이터는 저장소의 <code>cashlogy-lotto-all.csv</code> 입니다.</p>
+  </footer>
+</body>
+</html>
