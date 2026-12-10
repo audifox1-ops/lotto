@@ -51,3 +51,29 @@ export const MODE_LABEL: Record<'A' | 'B' | 'C' | 'D', string> = {
   C: 'C. 마르코프 전이 확률',
   D: 'D. 적응형 피드백 앙상블',
 };
+
+/* ------------------------------------------------------------ 제도 구간 */
+
+/** 88회차부터 게임당 가격이 1,000원으로 바뀌었다. 그 이전(1~87회차)은 2,000원. */
+export const PRICE_CHANGE_ROUND = 88;
+/** 401회차부터 4등 당첨금이 50,000원으로 고정되었다 (그 이전에는 변동). */
+export const FOURTH_FIXED_ROUND = 401;
+/** 1등 기대 당첨자 수 계산에 쓰는 조합 수 C(45,6) */
+export const TOTAL_COMBINATIONS = 8145060;
+
+/** 회차별 게임당 가격(원). 1~87회차 2,000원, 88회차 이후 1,000원. */
+export function ticketPriceForRound(round: number): number {
+  return round < PRICE_CHANGE_ROUND ? 2000 : 1000;
+}
+
+/** 제도 구간 라벨. */
+export function lotteryEra(round: number): '1~87' | '88~400' | '401~' {
+  if (round < PRICE_CHANGE_ROUND) return '1~87';
+  if (round < FOURTH_FIXED_ROUND) return '88~400';
+  return '401~';
+}
+
+/** 1등 당첨자가 0명인 이월 회차인지 판별한다. 1등 당첨자 값이 없으면(미상) false. */
+export function isRollover(draw: { winners: (number | null)[] }): boolean {
+  return draw.winners[0] === 0;
+}

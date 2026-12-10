@@ -39,12 +39,15 @@ import {
   type SlipGroups,
 } from '@/lib/lotto/share';
 import { gamesToText, gamesToXlsxBlob, textBlob, type ExportGameRow } from '@/lib/lotto/export';
+import { scoreAntiCrowd } from '@/lib/lotto/deepAnalytics';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
 import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, useToast } from './ui';
 
 const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
+/** 당첨금 희석 회피 옵션을 켰을 때의 최소 Anti-Crowd 점수 */
+const ANTI_CROWD_MIN = 70;
 const STRATEGY_BAR: Record<Strategy, string> = { A: 'bg-blue-500', B: 'bg-emerald-500', C: 'bg-amber-500' };
 const BUDGET_OPTIONS = Array.from({ length: (BUDGET_MAX_KRW - BUDGET_MIN_KRW) / BUDGET_STEP_KRW + 1 }, (_, i) => BUDGET_MIN_KRW + i * BUDGET_STEP_KRW);
 
@@ -248,6 +251,7 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
   const [fixedText, setFixedText] = useState('');
   const [excludedText, setExcludedText] = useState('');
   const [reroll, setReroll] = useState(0);
+  const [antiCrowdOn, setAntiCrowdOn] = useState(false);
 
   /* 수동 설정 (고급) */
   const [mode, setMode] = useState<Mode>('A');
@@ -281,6 +285,8 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
   const budgetError = validateBudget(budgetKrw);
   const layout = budgetLayout(budgetKrw);
   const target = latestRound + 1;
+  /** Anti-Crowd 점수 계산에 쓰는 직전 회차 번호 (최신 회차 기준) */
+  const latestNumbers = draws.length ? draws[draws.length - 1].numbers : [];
   const purchaseTarget = purchaseRound ?? target;
   const registeredKeys = useMemo(() => registeredGameKeys(tickets, purchaseTarget), [tickets, purchaseTarget]);
   const roundOptions = useMemo(
@@ -323,6 +329,7 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
             excluded,
             maxIter: DEFAULT_MAX_ITER,
             seed: rerollCount === 0 ? undefined : reseed(rerollCount),
+            minAntiCrowd: antiCrowdOn ? ANTI_CROWD_MIN : undefined,
           });
           shown = games.map((g) => ({
             numbers: g.numbers,
@@ -351,6 +358,10 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
             includeBonus,
             adaptive: profile,
             applyAdaptiveProfile: applyAdaptive,
+            extraViolations: antiCrowdOn
+              ? (nums: number[]) =>
+                  scoreAntiCrowd(nums, latestNumbers).score < ANTI_CROWD_MIN ? [`Anti-Crowd ${ANTI_CROWD_MIN}점 미만`] : []
+              : undefined,
           });
           shown = out.map((g, i) => ({
             ...g,
@@ -556,6 +567,12 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
               ))}
             </div>
           )}
+
+          <label className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800">
+            <input type="checkbox" checked={antiCrowdOn} onChange={(e) => setAntiCrowdOn(e.target.checked)} />
+            당첨금 희석 회피 우선 (Anti-Crowd {ANTI_CROWD_MIN}점 이상만 추천)
+            <span className="text-xs font-normal text-slate-500">대중이 많이 고르는 패턴을 자동으로 피합니다</span>
+          </label>
 
           <div className="flex flex-wrap items-center gap-3">
             {engine === 'auto' ? (
@@ -877,6 +894,7 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
                       {slip.indices.map((i) => {
                         const g = results[i];
                         const m = gameMetrics(g.numbers);
+                        const ac = scoreAntiCrowd(g.numbers, latestNumbers);
                         const registered = registeredIndices.has(i);
                         return (
                           <div key={i} className="rounded-xl border border-slate-200 p-3">
@@ -896,6 +914,9 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
                               ) : (
                                 <Badge tone="amber">조건 완화 {g.relaxLevel}단계</Badge>
                               )}
+                              <Badge tone={ac.grade === '희소 우수' ? 'green' : ac.grade === '보통' ? 'slate' : 'red'}>
+                                {ac.grade} {ac.score}점
+                              </Badge>
                               <span className="ml-auto">
                                 {registered ? (
                                   <Badge tone="green">구매 등록됨 ({purchaseTarget}회)</Badge>

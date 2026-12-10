@@ -34,6 +34,9 @@ export function drawsToRows(draws: Draw[]): (string | number | null)[][] {
     '5등 당첨금',
     '5등 당첨자',
     '총판매금액',
+    '1등 자동 당첨자',
+    '1등 수동 당첨자',
+    '1등 반자동 당첨자',
   ];
   const body = draws.map((d) => [
     d.round,
@@ -42,6 +45,9 @@ export function drawsToRows(draws: Draw[]): (string | number | null)[][] {
     d.bonus,
     ...d.winAmounts.flatMap((amount, i) => [amount, d.winners[i]]),
     d.totalSales,
+    d.autoWinners ?? null,
+    d.manualWinners ?? null,
+    d.semiAutoWinners ?? null,
   ]);
   return [header, ...body];
 }

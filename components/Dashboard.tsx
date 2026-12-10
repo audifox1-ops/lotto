@@ -30,6 +30,7 @@ import {
 } from '@/lib/lotto/analytics';
 import { ballColor, LONG_ABSENCE } from '@/lib/lotto/constants';
 import { useData } from './DataProvider';
+import { DeepPanels, type DeepView } from './DeepPanels';
 import { Badge, BallRow, Card, Stat } from './ui';
 
 type RangeKey = 'all' | '100' | '50' | '20';
@@ -52,7 +53,7 @@ function ChartBox({ title, children, note }: { title: string; children: ReactNod
   );
 }
 
-export function Dashboard() {
+function BasicDashboard() {
   const { draws } = useData();
   const [range, setRange] = useState<RangeKey>('all');
   const [withBonus, setWithBonus] = useState(false);
@@ -334,6 +335,40 @@ export function Dashboard() {
           당첨금이 나뉠 가능성이 높습니다. 이는 <b>당첨 확률</b>이 아니라 <b>당첨금 희석</b>에 관한 참고 지표입니다.
         </p>
       </Card>
+    </div>
+  );
+}
+
+type DashboardTab = 'basic' | DeepView;
+
+const DASHBOARD_TABS: { key: DashboardTab; label: string }[] = [
+  { key: 'basic', label: '기본 통계' },
+  { key: 'structure', label: '관계망 & 구조 심화' },
+  { key: 'randomness', label: '무작위성 통계 검정' },
+  { key: 'dilution', label: '당첨금 희석 & 자동·수동 분석' },
+];
+
+export function Dashboard() {
+  const [tab, setTab] = useState<DashboardTab>('basic');
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="대시보드 분석 종류">
+        {DASHBOARD_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => setTab(t.key)}
+            className={`rounded-lg px-3 py-2 text-sm font-semibold ${
+              tab === t.key ? 'bg-blue-600 text-white' : 'border border-slate-300 bg-white text-slate-700'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'basic' ? <BasicDashboard /> : <DeepPanels view={tab} />}
     </div>
   );
 }

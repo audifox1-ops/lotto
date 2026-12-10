@@ -27,6 +27,10 @@ create table if not exists public.lotto_draws (
   fifth_win_amt    bigint,
   fifth_winners    integer,
   total_sales      bigint,
+  -- 1등 배출 방식별 당첨자 수 (npm run enrich:wintypes 또는 주간 동기화로 채움, 미수집이면 null)
+  auto_winners     integer,
+  manual_winners   integer,
+  semi_auto_winners integer,
   updated_at       timestamptz not null default now(),
   constraint lotto_draws_numbers_distinct check (
     n1 <> n2 and n1 <> n3 and n1 <> n4 and n1 <> n5 and n1 <> n6 and
@@ -128,6 +132,18 @@ create policy "feedback_logs_anon_all" on public.feedback_logs
 alter table public.saved_picks drop constraint if exists saved_picks_mode_check;
 alter table public.saved_picks add constraint saved_picks_mode_check
   check (mode in ('A', 'B', 'C', 'D', 'manual'));
+-- 회차 데이터: 1~5등 당첨금·당첨자 수와 1등 배출 방식(자동·수동·반자동) 컬럼을 보장합니다.
+alter table public.lotto_draws add column if not exists second_win_amt bigint;
+alter table public.lotto_draws add column if not exists second_winners integer;
+alter table public.lotto_draws add column if not exists third_win_amt bigint;
+alter table public.lotto_draws add column if not exists third_winners integer;
+alter table public.lotto_draws add column if not exists fourth_win_amt bigint;
+alter table public.lotto_draws add column if not exists fourth_winners integer;
+alter table public.lotto_draws add column if not exists fifth_win_amt bigint;
+alter table public.lotto_draws add column if not exists fifth_winners integer;
+alter table public.lotto_draws add column if not exists auto_winners integer;
+alter table public.lotto_draws add column if not exists manual_winners integer;
+alter table public.lotto_draws add column if not exists semi_auto_winners integer;
 -- 구매 내역: 게임별 구매 방식 컬럼과 'mixed'(영수증 혼합) 출처를 추가합니다.
 alter table public.purchase_tickets add column if not exists game_sources text[];
 alter table public.purchase_tickets drop constraint if exists purchase_tickets_source_check;

@@ -14,6 +14,7 @@ import {
   SLOT_LABELS,
 } from './constants';
 import { frequency, gapSinceLast, modeAWeights } from './analytics';
+import { scoreAntiCrowd } from './deepAnalytics';
 import { ZONE_LABELS, zoneOf } from './postmortem';
 import {
   applyProfileToFilters,
@@ -137,6 +138,8 @@ export interface AutoPilotOptions {
   maxIter?: number;
   /** 지정하지 않으면 회차 기반 고정 시드를 쓴다 (같은 계획이면 같은 결과). 다시 뽑기는 다른 시드를 준다. */
   seed?: number;
+  /** 당첨금 희석 회피: 이 점수(0~100) 미만의 Anti-Crowd 조합은 만들지 않는다 (max_iter 안에서만 시도). */
+  minAntiCrowd?: number;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -639,6 +642,14 @@ export function generateAutoPilotRecommendations(
   const allGames: number[][] = [];
   const out: AutoPilotGame[] = [];
 
+  const latest = draws.reduce((best, d) => (d.round > best.round ? d : best), draws[0]);
+  const minAntiCrowd = options.minAntiCrowd;
+  const extraViolations =
+    minAntiCrowd === undefined
+      ? undefined
+      : (nums: number[]) =>
+          scoreAntiCrowd(nums, latest.numbers).score < minAntiCrowd ? [`Anti-Crowd ${minAntiCrowd}점 미만`] : [];
+
   for (let g = 0; g < totalGames; g++) {
     const slipIndex = Math.floor(g / SLIP_GAMES) + 1;
     const slot = g % SLIP_GAMES;
@@ -660,6 +671,7 @@ export function generateAutoPilotRecommendations(
       logWeightsOverride: logw,
       previousGames: slipPrevious,
       avoidGames: allGames,
+      extraViolations,
     });
 
     for (const n of result.numbers) usage[n - 1] += 1;

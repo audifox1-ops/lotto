@@ -325,6 +325,7 @@ export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[
         const numbers = [...opts.fixed, ...picked].sort((a, b) => a - b);
         const violations = violationsOf(numbers, levels[li].cfg, previous);
         if (avoidKeys.has(numbers.join('-'))) violations.push('전체 게임과 동일');
+        if (opts.extraViolations) violations.push(...opts.extraViolations(numbers));
         if (violations.length === 0) {
           found = {
             numbers,

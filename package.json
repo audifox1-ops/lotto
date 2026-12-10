@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "enrich:wintypes": "node scripts/enrich-win-types.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

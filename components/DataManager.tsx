@@ -20,13 +20,21 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
   const [bonus, setBonus] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  /** 1등 배출 방식 당첨자 수 (선택). 비워 두면 기존 값을 그대로 둔다. */
+  const [winType, setWinType] = useState({ auto: '', manual: '', semi: '' });
 
   async function onSubmit() {
     const numbers = nums.map((s) => Number(s));
     const bonusNum = Number(bonus);
     const problems = validateManualDraw(round, numbers, bonusNum);
+    const winTypeValues = [winType.auto, winType.manual, winType.semi].filter((v) => v.trim() !== '');
+    if (winTypeValues.some((v) => !/^\d+$/.test(v.trim()))) {
+      problems.push('배출 방식 당첨자 수는 0 이상의 정수여야 합니다.');
+    }
     setErrors(problems);
     if (problems.length > 0) return;
+    const pick = (text: string, existingValue: number | null | undefined) =>
+      text.trim() === '' ? existingValue : Number(text.trim());
 
     // 같은 회차가 이미 있으면 당첨금·판매금 정보는 유지하고 번호만 바꾼다.
     const existing: Draw | undefined = drawsByRound.get(round);
@@ -38,6 +46,9 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
       winAmounts: existing?.winAmounts,
       winners: existing?.winners,
       totalSales: existing?.totalSales ?? null,
+      autoWinners: pick(winType.auto, existing?.autoWinners),
+      manualWinners: pick(winType.manual, existing?.manualWinners),
+      semiAutoWinners: pick(winType.semi, existing?.semiAutoWinners),
     });
     setBusy(true);
     try {
@@ -45,6 +56,7 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
       onSaved(`${round}회 저장 완료 (신규 ${r.added}, 수정 ${r.updated})`);
       setNums(['', '', '', '', '', '']);
       setBonus('');
+      setWinType({ auto: '', manual: '', semi: '' });
       setRound(round + 1);
     } catch (e) {
       setErrors([errorMessage(e)]);
@@ -80,6 +92,36 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
         <label className="flex flex-col text-xs text-slate-600">
           보너스
           <input type="number" min={1} max={45} className={`${INPUT} w-16`} value={bonus} onChange={(e) => setBonus(e.target.value)} />
+        </label>
+        <label className="flex flex-col text-xs text-slate-600">
+          1등 자동 (선택)
+          <input
+            type="number"
+            min={0}
+            className={`${INPUT} w-24`}
+            value={winType.auto}
+            onChange={(e) => setWinType((w) => ({ ...w, auto: e.target.value }))}
+          />
+        </label>
+        <label className="flex flex-col text-xs text-slate-600">
+          1등 수동 (선택)
+          <input
+            type="number"
+            min={0}
+            className={`${INPUT} w-24`}
+            value={winType.manual}
+            onChange={(e) => setWinType((w) => ({ ...w, manual: e.target.value }))}
+          />
+        </label>
+        <label className="flex flex-col text-xs text-slate-600">
+          1등 반자동 (선택)
+          <input
+            type="number"
+            min={0}
+            className={`${INPUT} w-24`}
+            value={winType.semi}
+            onChange={(e) => setWinType((w) => ({ ...w, semi: e.target.value }))}
+          />
         </label>
       </div>
       <Button variant="primary" onClick={onSubmit} disabled={busy}>
@@ -273,6 +315,11 @@ export function DataManager() {
           <Stat label="총 회차 수" value={draws.length.toLocaleString('ko-KR')} />
           <Stat label="최신 회차" value={`${latestRound}회`} />
           <Stat label="저장소" value={store?.info.label ?? '-'} />
+          <Stat
+            label="1등 배출 방식 수집"
+            value={`${draws.filter((d) => d.autoWinners !== undefined && d.autoWinners !== null).length.toLocaleString('ko-KR')}회차`}
+            hint="로컬 일괄 보강: npm run enrich:wintypes"
+          />
           <Stat label="기본 데이터 원본 행" value={report ? report.sourceRows.toLocaleString('ko-KR') : '-'} hint={report?.source} />
         </div>
       </Card>

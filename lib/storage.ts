@@ -187,6 +187,9 @@ interface DrawRow {
   fifth_win_amt: number | null;
   fifth_winners: number | null;
   total_sales: number | null;
+  auto_winners?: number | null;
+  manual_winners?: number | null;
+  semi_auto_winners?: number | null;
 }
 
 const RANK_COLS = ['first', 'second', 'third', 'fourth', 'fifth'] as const;
@@ -218,19 +221,27 @@ export function drawToRow(d: Draw): DrawRow {
     (row as unknown as Record<string, number | null>)[`${rank}_win_amt`] = d.winAmounts[i];
     (row as unknown as Record<string, number | null>)[`${rank}_winners`] = d.winners[i];
   });
+  // 배출 방식은 수집된 값이 있을 때만 쓴다. 미수집(undefined)은 저장하지 않아 기존 값을 덮어쓰지 않는다.
+  if (d.autoWinners !== undefined) row.auto_winners = d.autoWinners;
+  if (d.manualWinners !== undefined) row.manual_winners = d.manualWinners;
+  if (d.semiAutoWinners !== undefined) row.semi_auto_winners = d.semiAutoWinners;
   return row;
 }
 
 export function rowToDraw(r: DrawRow): Draw {
-  const rec = r as unknown as Record<string, number | null>;
+  const rec = r as unknown as Record<string, number | null | undefined>;
   return makeDraw({
     round: r.round,
     date: r.draw_date,
     numbers: [r.n1, r.n2, r.n3, r.n4, r.n5, r.n6],
     bonus: r.bonus,
-    winAmounts: RANK_COLS.map((rank) => rec[`${rank}_win_amt`] ?? null),
-    winners: RANK_COLS.map((rank) => rec[`${rank}_winners`] ?? null),
+    winAmounts: RANK_COLS.map((rank) => (rec[`${rank}_win_amt`] as number | null) ?? null),
+    winners: RANK_COLS.map((rank) => (rec[`${rank}_winners`] as number | null) ?? null),
     totalSales: r.total_sales,
+    // 컬럼이 없는 예전 스키마에서는 undefined 로 들어와 "미수집"으로 취급된다.
+    autoWinners: rec.auto_winners === undefined ? undefined : (rec.auto_winners ?? null),
+    manualWinners: rec.manual_winners === undefined ? undefined : (rec.manual_winners ?? null),
+    semiAutoWinners: rec.semi_auto_winners === undefined ? undefined : (rec.semi_auto_winners ?? null),
   });
 }
 

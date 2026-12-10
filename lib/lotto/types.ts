@@ -15,6 +15,10 @@ export interface Draw {
   /** 1~5등 당첨자 수 (index 0 = 1등) */
   winners: (number | null)[];
   totalSales: number | null;
+  /** 1등 배출 방식별 당첨자 수 (선택). 회차 상세 페이지에서 수집. 수집 전이면 필드 자체가 없다. */
+  autoWinners?: number | null;
+  manualWinners?: number | null;
+  semiAutoWinners?: number | null;
 }
 
 export interface DataReport {
@@ -69,6 +73,8 @@ export interface GenerateOptions {
   previousGames?: number[][];
   /** 전체 포트폴리오에서 완전히 같은 조합을 금지할 게임 목록 (중복 제약보다 강하다). */
   avoidGames?: number[][];
+  /** 추가 제약: 조합이 조건을 어기면 위반 사유 목록을 돌려준다 (예: Anti-Crowd 점수 미달). max_iter 안전장치가 그대로 적용된다. */
+  extraViolations?: (numbers: number[]) => string[];
 }
 
 export interface GameResult {

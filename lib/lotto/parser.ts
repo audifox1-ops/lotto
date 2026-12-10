@@ -33,6 +33,13 @@ RANK_KEYS.forEach((key, idx) => {
   ALIAS_GROUPS[`${key}Winamnt`] = [`${key}Winamnt`, `${RANK_KO[idx]}당첨금`];
   ALIAS_GROUPS[`${key}PrzwnerCo`] = [`${key}PrzwnerCo`, `${RANK_KO[idx]}당첨자수`];
 });
+/** 1등 배출 방식별 당첨자 수 (선택 컬럼) */
+ALIAS_GROUPS.autoWinners = ['autoWinners', 'auto_winners', '자동'];
+ALIAS_GROUPS.manualWinners = ['manualWinners', 'manual_winners', '수동'];
+ALIAS_GROUPS.semiAutoWinners = ['semiAutoWinners', 'semi_auto_winners', '반자동'];
+
+/** 배출 방식 컬럼의 표준 이름 (TSV 헤더에 기록하는 이름과 같다) */
+export const WIN_TYPE_COLUMNS = ['autoWinners', 'manualWinners', 'semiAutoWinners'] as const;
 
 export const REQUIRED_COLUMNS = ['round', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'bonus'];
 
@@ -94,8 +101,11 @@ export function makeDraw(input: {
   winAmounts?: (number | null)[];
   winners?: (number | null)[];
   totalSales?: number | null;
+  autoWinners?: number | null;
+  manualWinners?: number | null;
+  semiAutoWinners?: number | null;
 }): Draw {
-  return {
+  const draw: Draw = {
     round: input.round,
     date: input.date ?? null,
     numbers: [...input.numbers].sort((a, b) => a - b),
@@ -104,6 +114,11 @@ export function makeDraw(input: {
     winners: input.winners ?? [null, null, null, null, null],
     totalSales: input.totalSales ?? null,
   };
+  // 배출 방식은 수집된 회차에만 필드를 둔다 (수집 전 회차는 필드가 없어야 기존 데이터와 동일하다).
+  if (input.autoWinners !== undefined) draw.autoWinners = input.autoWinners;
+  if (input.manualWinners !== undefined) draw.manualWinners = input.manualWinners;
+  if (input.semiAutoWinners !== undefined) draw.semiAutoWinners = input.semiAutoWinners;
+  return draw;
 }
 
 /** 원본 행 목록을 정제된 Draw 목록(회차 오름차순)으로 바꾼다. 탈락 사유는 report.dropped 에 센다. */
@@ -165,6 +180,11 @@ export function normalizeRows(
         winAmounts: RANK_KEYS.map((key) => parseNumber(get(row, `${key}Winamnt`))),
         winners: RANK_KEYS.map((key) => parseNumber(get(row, `${key}PrzwnerCo`))),
         totalSales: parseNumber(get(row, 'totSellamnt')),
+        // 열이 파일에 없으면 undefined 로 남겨 "미수집" 상태를 유지한다.
+        autoWinners: mapping.autoWinners !== undefined ? parseNumber(get(row, 'autoWinners')) : undefined,
+        manualWinners: mapping.manualWinners !== undefined ? parseNumber(get(row, 'manualWinners')) : undefined,
+        semiAutoWinners:
+          mapping.semiAutoWinners !== undefined ? parseNumber(get(row, 'semiAutoWinners')) : undefined,
       }),
     );
   }
