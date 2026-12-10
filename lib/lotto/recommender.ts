@@ -3,6 +3,7 @@ import {
   DEFAULT_CONSEC_MAX,
   MAX_EXCLUDED,
   MAX_FIXED,
+  MAX_TOTAL_GAMES,
   NUM_MAX,
   LONG_ABSENCE,
   NUM_MIN,
@@ -270,12 +271,15 @@ function checkParams(mode: Mode, params: ModeParams): string[] {
  */
 export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[] {
   const errors = validateConstraints(opts.fixed, opts.excluded);
-  if (!Number.isInteger(opts.nGames) || opts.nGames < 1 || opts.nGames > 10) {
-    errors.push('생성 게임 수는 1~10 사이여야 합니다.');
+  if (!Number.isInteger(opts.nGames) || opts.nGames < 1 || opts.nGames > MAX_TOTAL_GAMES) {
+    errors.push(`생성 게임 수는 1~${MAX_TOTAL_GAMES} 사이여야 합니다.`);
   }
   if (!Number.isInteger(opts.maxIter) || opts.maxIter < 1) errors.push('max_iter 는 1 이상이어야 합니다.');
   errors.push(...checkParams(opts.mode, opts.params));
   if (draws.length === 0) errors.push('분석할 데이터가 없습니다.');
+  if (opts.logWeightsOverride && opts.logWeightsOverride.length !== NUM_MAX) {
+    errors.push(`로그 가중치는 ${NUM_MAX}개여야 합니다.`);
+  }
   if (errors.length > 0) throw new LottoConstraintError(errors.join(' / '));
 
   const rng = createRng(opts.seed ?? defaultSeed());
@@ -283,7 +287,10 @@ export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[
   const mode = opts.mode;
   let logw: number[];
   let activeProfile: AdaptiveProfile | null;
-  if (mode === 'D') {
+  if (opts.logWeightsOverride) {
+    logw = [...opts.logWeightsOverride];
+    activeProfile = null;
+  } else if (mode === 'D') {
     const profile = opts.adaptive ?? neutralProfile();
     logw = mixtureLogWeights(draws, opts.params, opts.includeBonus, profile.modeWeights);
     activeProfile = profile;
@@ -303,7 +310,8 @@ export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[
   const levels = relaxationLevels(filters);
 
   const games: GameResult[] = [];
-  const previous: number[][] = [];
+  const previous: number[][] = [...(opts.previousGames ?? [])];
+  const avoidKeys = new Set((opts.avoidGames ?? []).map((g) => [...g].sort((a, b) => a - b).join('-')));
 
   for (let g = 0; g < opts.nGames; g++) {
     let best: { numbers: number[]; violations: string[]; level: number } | null = null;
@@ -316,6 +324,7 @@ export function generateGames(draws: Draw[], opts: GenerateOptions): GameResult[
         const picked = sampleCombination(logw, pool, k, rng);
         const numbers = [...opts.fixed, ...picked].sort((a, b) => a - b);
         const violations = violationsOf(numbers, levels[li].cfg, previous);
+        if (avoidKeys.has(numbers.join('-'))) violations.push('전체 게임과 동일');
         if (violations.length === 0) {
           found = {
             numbers,

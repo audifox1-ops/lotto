@@ -4,7 +4,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { resetFeedbackLoop, syncFeedbackLoop } from '@/lib/feedbackSync';
 import { computeDelta, type DeltaReport } from '@/lib/lotto/analytics';
 import { COST_PER_GAME } from '@/lib/lotto/constants';
-import { splitDuplicateGames, type TicketAddResult, type TicketInput } from '@/lib/lotto/feedback';
+import {
+  gameKey,
+  registeredGameKeys,
+  splitDuplicateGames,
+  type TicketAddResult,
+  type TicketBatchResult,
+  type TicketInput,
+} from '@/lib/lotto/feedback';
 import { mergeDraws } from '@/lib/lotto/parser';
 import type {
   AdaptiveProfile,
@@ -47,6 +54,8 @@ export interface DataContextValue {
   feedbackError: string | null;
   /** 같은 회차에 이미 등록된 조합은 저장하지 않고 skipped 로 돌려준다. */
   addTicket: (input: TicketInput) => Promise<TicketAddResult>;
+  /** 여러 영수증을 한 번에 저장한다. 쓰기와 복기 재계산은 배치당 한 번만 일어난다. */
+  addTicketsBatch: (inputs: TicketInput[]) => Promise<TicketBatchResult>;
   deleteTicket: (id: string) => Promise<void>;
   setLearningStrength: (value: number) => Promise<void>;
   resetLearning: () => Promise<void>;
@@ -185,6 +194,56 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [syncFeedback],
   );
 
+  const addTicketsBatch = useCallback(
+    async (inputs: TicketInput[]): Promise<TicketBatchResult> => {
+      const empty: TicketBatchResult = { addedTickets: 0, addedGames: 0, skippedGames: 0, totalCost: 0 };
+      const st = storeRef.current;
+      if (!st) throw new Error('저장소가 아직 준비되지 않았습니다.');
+      if (inputs.length === 0) return empty;
+
+      // 저장 직전에 최신 내역으로 한 번 더 중복을 걸러낸다 (입력 사이에 다른 저장이 있었을 수 있다).
+      const existing = await st.listTickets();
+      const seen = new Map<number, Set<string>>();
+      const accepted: TicketInput[] = [];
+      let addedGames = 0;
+      let skippedGames = 0;
+      for (const input of inputs) {
+        if (!seen.has(input.round)) seen.set(input.round, registeredGameKeys(existing, input.round));
+        const keys = seen.get(input.round)!;
+        const fresh: number[][] = [];
+        for (const g of input.games) {
+          const key = gameKey(g);
+          if (keys.has(key)) {
+            skippedGames += 1;
+            continue;
+          }
+          keys.add(key);
+          fresh.push(g);
+        }
+        if (fresh.length === 0) continue;
+        addedGames += fresh.length;
+        accepted.push({
+          ...input,
+          games: fresh,
+          gameSources: null,
+          cost: fresh.length * COST_PER_GAME,
+        });
+      }
+      if (accepted.length > 0) {
+        await st.addTicketsBatch(accepted);
+        // 복기·프로필 재계산은 배치 전체에 대해 한 번만 수행한다.
+        await syncFeedback(st, drawsRef.current);
+      }
+      return {
+        addedTickets: accepted.length,
+        addedGames,
+        skippedGames,
+        totalCost: addedGames * COST_PER_GAME,
+      };
+    },
+    [syncFeedback],
+  );
+
   const deleteTicket = useCallback(
     async (id: string) => {
       const st = storeRef.current;
@@ -243,6 +302,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       learningSettings,
       feedbackError,
       addTicket,
+      addTicketsBatch,
       deleteTicket,
       setLearningStrength,
       resetLearning,
@@ -265,6 +325,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     learningSettings,
     feedbackError,
     addTicket,
+    addTicketsBatch,
     deleteTicket,
     setLearningStrength,
     resetLearning,

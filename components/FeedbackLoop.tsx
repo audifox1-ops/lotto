@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Cell } from 'recharts';
-import { COST_PER_GAME, MODE_LABEL, RANK_LABEL } from '@/lib/lotto/constants';
+import { COST_PER_GAME, MODE_LABEL, RANK_LABEL, SLOT_LABELS } from '@/lib/lotto/constants';
 import { gradeNumbers, prizeFor } from '@/lib/lotto/grading';
 import {
   analyzeGame,
@@ -278,6 +278,14 @@ function PurchaseForm() {
   );
 }
 
+/** 영수증 발행 시각 표시 (YYYY-MM-DD HH:mm). 잘못된 값이면 빈 문자열. */
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function TicketList() {
   const { tickets, drawsByRound, deleteTicket } = useData();
   const [message, setMessage] = useState<string | null>(null);
@@ -319,35 +327,60 @@ function TicketList() {
       {message && <p className="text-xs text-slate-600">{message}</p>}
       {visibleTickets.map((t) => {
         const result = gradeTicket(t, drawsByRound.get(t.round));
+        // 당첨 등수별 건수 요약 (예: "5등 1건 · 4등 1건")
+        const tally = new Map<number, number>();
+        result?.ranks.forEach((r) => {
+          if (r > 0) tally.set(r, (tally.get(r) ?? 0) + 1);
+        });
+        const winSummary = [...tally.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([rank, count]) => `${RANK_LABEL[rank]} ${count}건`)
+          .join(' · ');
         return (
-          <div key={t.id} className="rounded-xl border border-slate-200 p-3">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="font-bold">{t.round}회</span>
-              <Badge tone="slate">{TICKET_SOURCE_LABEL[t.source]}</Badge>
-              <span className="text-xs text-slate-500">{t.games.length}게임 · {t.cost.toLocaleString('ko-KR')}원</span>
-              {result ? (
-                <Badge tone={result.best > 0 ? 'green' : 'slate'}>
-                  {result.best > 0 ? `최고 ${RANK_LABEL[result.best]}` : '낙첨'} · 상금 {result.prize.toLocaleString('ko-KR')}원
-                </Badge>
-              ) : (
-                <Badge tone="amber">추첨 대기 중</Badge>
-              )}
-              <Button variant="danger" className="ml-auto" onClick={() => onDelete(t.id)}>
-                삭제
-              </Button>
+          <div key={t.id} className="rounded-sm border border-slate-300 bg-[#fffdf6] shadow-sm">
+            {/* 영수증 머리: 회차 · 출처 · 메모 */}
+            <div className="space-y-1 border-b border-dashed border-slate-400 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-base font-bold tracking-tight text-slate-900">{t.round}회 구매 영수증</span>
+                <Badge tone="slate">{TICKET_SOURCE_LABEL[t.source]}</Badge>
+                <Button variant="danger" className="ml-auto" onClick={() => onDelete(t.id)}>
+                  삭제
+                </Button>
+              </div>
+              <p className="text-xs text-slate-700">
+                {t.memo ? <>메모 · {t.memo}</> : <span className="text-slate-400">메모 없음</span>}
+              </p>
+              <p className="font-mono text-xs text-slate-600">
+                {t.games.length}게임 · {t.cost.toLocaleString('ko-KR')}원 · {formatDate(t.createdAt)}
+              </p>
             </div>
-            <div className="space-y-2">
+
+            {/* 게임 목록: A~E 슬롯 라벨 + 번호 공 */}
+            <div className="space-y-2 px-4 py-3">
               {t.games.map((g, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-2">
+                  <span className="w-5 font-mono text-sm font-bold text-slate-700">{SLOT_LABELS[i % SLOT_LABELS.length]}</span>
                   <BallRow numbers={g} size="sm" />
                   {t.gameSources?.[i] && <Badge tone="slate">{GAME_SOURCE_NAME[t.gameSources[i]]}</Badge>}
-                  {result && (
-                    <span className="text-xs text-slate-600">{RANK_LABEL[result.ranks[i]]}</span>
-                  )}
+                  {result && <span className="text-xs text-slate-600">{RANK_LABEL[result.ranks[i]]}</span>}
                 </div>
               ))}
             </div>
-            {t.memo && <p className="mt-2 text-xs text-slate-500">메모: {t.memo}</p>}
+
+            {/* 장 단위 결과 요약 */}
+            <div className="border-t border-dashed border-slate-400 px-4 py-3 text-sm">
+              {result ? (
+                result.best > 0 ? (
+                  <p className="font-semibold text-emerald-800">
+                    {winSummary} · 당첨금 {result.prize.toLocaleString('ko-KR')}원 / 구매 {t.cost.toLocaleString('ko-KR')}원
+                  </p>
+                ) : (
+                  <p className="text-slate-600">낙첨 · 구매 {t.cost.toLocaleString('ko-KR')}원</p>
+                )
+              ) : (
+                <p className="font-semibold text-amber-700">추첨 대기 중 · 구매 {t.cost.toLocaleString('ko-KR')}원</p>
+              )}
+            </div>
           </div>
         );
       })}

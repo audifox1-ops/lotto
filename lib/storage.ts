@@ -35,6 +35,8 @@ export interface LottoStore {
   deletePick(id: string): Promise<void>;
   listTickets(): Promise<PurchaseTicket[]>;
   addTicket(input: Omit<PurchaseTicket, 'id' | 'createdAt'>): Promise<PurchaseTicket>;
+  /** 여러 영수증을 한 번의 쓰기로 저장한다. 입력 순서대로 반환한다. */
+  addTicketsBatch(inputs: Omit<PurchaseTicket, 'id' | 'createdAt'>[]): Promise<PurchaseTicket[]>;
   deleteTicket(id: string): Promise<void>;
   listFeedbackLogs(): Promise<FeedbackLog[]>;
   /** upserts 는 추가·갱신, removedRounds 는 삭제할 회차 목록 */
@@ -128,6 +130,20 @@ export function createLocalStore(kv: KeyValueStorage): LottoStore {
       };
       kv.setItem(TICKETS_KEY, JSON.stringify([ticket, ...tickets]));
       return ticket;
+    },
+    async addTicketsBatch(inputs) {
+      if (inputs.length === 0) return [];
+      const tickets = read<PurchaseTicket[]>(TICKETS_KEY, []);
+      const createdAt = new Date().toISOString();
+      const created: PurchaseTicket[] = inputs.map((input, i) => ({
+        ...input,
+        gameSources: input.gameSources ?? null,
+        id: makeId(),
+        // 같은 배치 안에서 입력 순서가 정렬되도록 시각을 1ms씩 밀어 준다.
+        createdAt: new Date(Date.parse(createdAt) + i).toISOString(),
+      }));
+      kv.setItem(TICKETS_KEY, JSON.stringify([...created, ...tickets]));
+      return created;
     },
     async deleteTicket(id) {
       kv.setItem(TICKETS_KEY, JSON.stringify(read<PurchaseTicket[]>(TICKETS_KEY, []).filter((t) => t.id !== id)));
@@ -375,6 +391,24 @@ export function createSupabaseStore(client: SupabaseClient, kv?: KeyValueStorage
         .single();
       if (error) throw new Error(`구매 내역 저장 실패: ${error.message}`);
       return rowToTicket(data as TicketRow);
+    },
+    async addTicketsBatch(inputs) {
+      if (inputs.length === 0) return [];
+      const { data, error } = await client
+        .from('purchase_tickets')
+        .insert(
+          inputs.map((input) => ({
+            round: input.round,
+            source: input.source,
+            games: input.games,
+            game_sources: input.gameSources ?? null,
+            cost: input.cost,
+            memo: input.memo,
+          })),
+        )
+        .select('*');
+      if (error) throw new Error(`구매 내역 일괄 저장 실패: ${error.message}`);
+      return ((data ?? []) as TicketRow[]).map(rowToTicket);
     },
     async deleteTicket(id) {
       const { error } = await client.from('purchase_tickets').delete().eq('id', id);

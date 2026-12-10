@@ -63,6 +63,12 @@ export interface GenerateOptions {
   /** 누적 피드백으로 산출한 보정 프로필. 모드 D 는 항상 사용하고, A·B·C 는 applyAdaptiveProfile 이 true 일 때만 사용한다. */
   adaptive?: AdaptiveProfile | null;
   applyAdaptiveProfile?: boolean;
+  /** 번호별 로그 가중치(길이 45). 있으면 모드 가중치 대신 쓰고 보정 프로필은 적용하지 않는다 (자율 분석 추천용). */
+  logWeightsOverride?: number[] | null;
+  /** 이미 확정된 다른 게임. 최대 중복 제약을 이 게임들과 비교한다 (자율 분석 추천용). */
+  previousGames?: number[][];
+  /** 전체 포트폴리오에서 완전히 같은 조합을 금지할 게임 목록 (중복 제약보다 강하다). */
+  avoidGames?: number[][];
 }
 
 export interface GameResult {

@@ -1,9 +1,44 @@
-import { ballColor, NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
+import { ballColor, COST_PER_GAME, MAX_TOTAL_GAMES, NUM_MAX, NUM_MIN, PICK_COUNT, SLOT_LABELS } from './constants';
 import { gameMetrics } from './analytics';
 import type { SharePayload } from './types';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const DISCLAIMER = '※ 로또는 매 회차 독립 추첨이며 당첨을 보장하지 않습니다.';
+
+/** 용지(영수증) 단위로 묶인 게임 목록. 한 장은 최대 5게임이다. */
+export type SlipGroups = number[][][];
+
+/** 메모 앱용: 장 단위로 구분해 출력한다. 장이 하나뿐이면 장 머리글을 생략한다. */
+export function formatReceiptMemo(round: number, mode: string, slips: SlipGroups): string {
+  const total = slips.reduce((acc, s) => acc + s.length, 0);
+  const lines = [`[로또 ${round}회 추천 · 모드 ${mode} · ${total}게임]`];
+  slips.forEach((games, si) => {
+    if (slips.length > 1) lines.push('', `[${si + 1}장 · ${slipPriceLabel(games.length)}]`);
+    games.forEach((nums, i) => lines.push(`${SLOT_LABELS[i]} ${nums.map(pad).join(' - ')}`));
+  });
+  lines.push('', DISCLAIMER);
+  return lines.join('\n');
+}
+
+/** 카카오톡용: 장 단위 머리글(예: [1장 · 5,000원]) 아래에 A~E 슬롯으로 나열한다. */
+export function formatReceiptKakao(round: number, mode: string, slips: SlipGroups): string {
+  const total = slips.reduce((acc, s) => acc + s.length, 0);
+  const lines = [`🎱 로또 ${round}회 추천 번호 (모드 ${mode}) · ${total}게임`, ''];
+  slips.forEach((games, si) => {
+    lines.push(`[${si + 1}장 · ${slipPriceLabel(games.length)}]`);
+    games.forEach((nums, i) => {
+      const m = gameMetrics(nums);
+      lines.push(`${SLOT_LABELS[i]} ${nums.map(pad).join(' · ')}  (합 ${m.sum}, AC ${m.ac})`);
+    });
+  });
+  lines.push('', DISCLAIMER);
+  return lines.join('\n');
+}
+
+/** 금액 표시용 (예: 5게임 → 5,000원) */
+export function slipPriceLabel(games: number): string {
+  return `${(games * COST_PER_GAME).toLocaleString('ko-KR')}원`;
+}
 
 /** 메모 앱 붙여넣기용 일반 텍스트. */
 export function formatMemo(round: number, mode: string, games: number[][]): string {
@@ -37,10 +72,10 @@ export function decodeSharePayload(search: string): SharePayload | null {
   const mode = params.get('m') ?? '';
   const raw = params.get('g') ?? '';
   if (!Number.isInteger(round) || round < 1) return null;
-  if (!['A', 'B', 'C', 'manual'].includes(mode)) return null;
+  if (!['A', 'B', 'C', 'D', 'manual'].includes(mode)) return null;
 
   const parts = raw.split(',').filter((s) => s.length > 0);
-  if (parts.length === 0 || parts.length > 10) return null;
+  if (parts.length === 0 || parts.length > MAX_TOTAL_GAMES) return null;
 
   const games: number[][] = [];
   for (const part of parts) {

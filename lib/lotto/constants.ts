@@ -9,6 +9,16 @@ export const MAX_FIXED = 5;
 /** 제외수는 39개 미만 (최대 38개) */
 export const MAX_EXCLUDED = 38;
 export const COST_PER_GAME = 1000;
+/** 실제 복권 용지 1장에 담기는 게임 수 (A~E 슬롯). 1장 = 5,000원. */
+export const SLIP_GAMES = 5;
+export const SLIP_PRICE_KRW = SLIP_GAMES * COST_PER_GAME;
+/** 자율 추천 예산 범위 (5,000원 단위) = 5게임(1장) ~ 50게임(10장) */
+export const BUDGET_MIN_KRW = 5000;
+export const BUDGET_MAX_KRW = 50000;
+export const BUDGET_STEP_KRW = 5000;
+/** 한 번에 생성할 수 있는 최대 게임 수 */
+export const MAX_TOTAL_GAMES = 50;
+export const SLOT_LABELS = ['A', 'B', 'C', 'D', 'E'] as const;
 export const DEFAULT_MAX_ITER = 10_000;
 export const DEFAULT_AC_MIN = 7;
 export const DEFAULT_CONSEC_MAX = 2;

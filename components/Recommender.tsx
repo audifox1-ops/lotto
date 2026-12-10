@@ -1,8 +1,28 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { gameMetrics } from '@/lib/lotto/analytics';
-import { COST_PER_GAME, DEFAULT_MAX_ITER, MAX_EXCLUDED, MAX_FIXED, MODE_LABEL } from '@/lib/lotto/constants';
+import {
+  BUDGET_MAX_KRW,
+  BUDGET_MIN_KRW,
+  BUDGET_STEP_KRW,
+  COST_PER_GAME,
+  DEFAULT_MAX_ITER,
+  MAX_EXCLUDED,
+  MAX_FIXED,
+  MODE_LABEL,
+  SLIP_GAMES,
+  SLOT_LABELS,
+} from '@/lib/lotto/constants';
+import {
+  analyzeAndBuildPlan,
+  budgetLayout,
+  generateAutoPilotRecommendations,
+  STRATEGY_LABEL,
+  validateBudget,
+  type AutoPilotPlan,
+  type Strategy,
+} from '@/lib/lotto/autopilot';
 import {
   DEFAULT_PARAMS,
   defaultFilters,
@@ -10,20 +30,50 @@ import {
   LottoConstraintError,
   validateConstraints,
 } from '@/lib/lotto/recommender';
-import { buildShareUrl, formatKakao, formatMemo, renderOmrSheet, renderShareCard } from '@/lib/lotto/share';
+import {
+  buildShareUrl,
+  formatReceiptKakao,
+  formatReceiptMemo,
+  renderOmrSheet,
+  renderShareCard,
+  type SlipGroups,
+} from '@/lib/lotto/share';
 import { gamesToText, gamesToXlsxBlob, textBlob, type ExportGameRow } from '@/lib/lotto/export';
-import { gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
+import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
 import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, useToast } from './ui';
 
 const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
+const STRATEGY_BAR: Record<Strategy, string> = { A: 'bg-blue-500', B: 'bg-emerald-500', C: 'bg-amber-500' };
+const BUDGET_OPTIONS = Array.from({ length: (BUDGET_MAX_KRW - BUDGET_MIN_KRW) / BUDGET_STEP_KRW + 1 }, (_, i) => BUDGET_MIN_KRW + i * BUDGET_STEP_KRW);
 
 export function parseNumberList(text: string): number[] {
   return text
     .split(/[\s,]+/)
     .filter((s) => s.length > 0)
     .map((s) => Number(s));
+}
+
+const won = (krw: number) => `${krw.toLocaleString('ko-KR')}원`;
+
+/** 결과 게임 한 개. 용지 번호·슬롯 라벨과 자율 추천일 때의 역할·근거를 함께 가진다. */
+interface ShownGame extends GameResult {
+  slipIndex: number;
+  slotLabel: string;
+  roleLabel: string | null;
+  rationale: string | null;
+}
+
+/** 용지(1장 = 5게임) 단위로 묶인 결과의 인덱스 목록 */
+function groupBySlip(games: ShownGame[]): { slipIndex: number; indices: number[] }[] {
+  const map = new Map<number, number[]>();
+  games.forEach((g, i) => map.set(g.slipIndex, [...(map.get(g.slipIndex) ?? []), i]));
+  return [...map.entries()].map(([slipIndex, indices]) => ({ slipIndex, indices }));
+}
+
+function slipsAsNumbers(games: ShownGame[]): SlipGroups {
+  return groupBySlip(games).map((s) => s.indices.map((i) => games[i].numbers));
 }
 
 function RangeField({
@@ -45,19 +95,9 @@ function RangeField({
       </label>
       {value && (
         <div className="mt-2 flex items-center gap-2 text-sm">
-          <input
-            type="number"
-            className={INPUT}
-            value={value[0]}
-            onChange={(e) => onChange([Number(e.target.value), value[1]])}
-          />
+          <input type="number" className={INPUT} value={value[0]} onChange={(e) => onChange([Number(e.target.value), value[1]])} />
           <span>~</span>
-          <input
-            type="number"
-            className={INPUT}
-            value={value[1]}
-            onChange={(e) => onChange([value[0], Number(e.target.value)])}
-          />
+          <input type="number" className={INPUT} value={value[1]} onChange={(e) => onChange([value[0], Number(e.target.value)])} />
         </div>
       )}
     </div>
@@ -86,14 +126,7 @@ function ScalarField({
         {label}
       </label>
       {value !== null && (
-        <input
-          type="number"
-          className={`${INPUT} mt-2`}
-          min={min}
-          max={max}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
-        />
+        <input type="number" className={`${INPUT} mt-2`} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       )}
     </div>
   );
@@ -108,75 +141,234 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** 시스템이 자동 결정한 분석 결과 요약 */
+function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profileRounds: number }) {
+  const freq = Math.round(plan.optimalFreqWeight * 100);
+  const strategies = (['A', 'B', 'C'] as Strategy[]).map((s) => ({ key: s, pct: Math.round(plan.strategyWeights[s] * 100) }));
+  return (
+    <Card title={`이번 회차 시스템 자동 분석 리포트 · ${plan.targetRound}회 대상`}>
+      <div className="space-y-4 text-sm">
+        <div className="space-y-1">
+          <p className="font-semibold text-slate-700">자동 결정 빈도 가중 비율</p>
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
+            <div className="bg-blue-600" style={{ width: `${freq}%` }} />
+          </div>
+          <p className="text-xs text-slate-600">
+            빈도 {freq}% / 미출현 {100 - freq}%
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <p className="font-semibold text-slate-700">전략 배분 (합 100%, 각 최소 15%)</p>
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
+            {strategies.map((s) => (
+              <div key={s.key} className={STRATEGY_BAR[s.key]} style={{ width: `${s.pct}%` }} title={`${STRATEGY_LABEL[s.key]} ${s.pct}%`} />
+            ))}
+          </div>
+          <p className="text-xs text-slate-600">
+            {strategies.map((s) => `${STRATEGY_LABEL[s.key]} ${s.pct}%`).join(' · ')}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {plan.regimeSummary.tags.map((t) => (
+            <Badge key={t} tone="blue">
+              {t}
+            </Badge>
+          ))}
+          {plan.feedbackApplied.applied ? (
+            <Badge tone="green">누적 복기 {plan.feedbackApplied.rounds}회 반영 · 강도 {Math.round(plan.feedbackApplied.strength * 100)}%</Badge>
+          ) : (
+            <Badge tone="slate">복기 기록 없음 · 분석 결과만 사용</Badge>
+          )}
+        </div>
+
+        <ul className="space-y-1 text-xs text-slate-700">
+          {plan.decisionReasons.slice(0, 3).map((line, i) => (
+            <li key={i}>• {line}</li>
+          ))}
+        </ul>
+        <details className="text-xs text-slate-600">
+          <summary className="cursor-pointer">국면 지표 자세히 보기 ({profileRounds > 0 ? `복기 ${profileRounds}회 반영` : '복기 없음'})</summary>
+          <ul className="mt-2 space-y-1">
+            {plan.regimeSummary.metrics.map((m) => (
+              <li key={m.label}>
+                {m.label}: {m.value}
+              </li>
+            ))}
+          </ul>
+        </details>
+        <p className="text-[11px] text-slate-500">{plan.disclaimer}</p>
+      </div>
+    </Card>
+  );
+}
+
+function BudgetPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const layout = budgetLayout(value);
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-bold text-slate-800">예산 선택 (5,000원 단위)</p>
+      <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+        {BUDGET_OPTIONS.map((b) => (
+          <button
+            key={b}
+            type="button"
+            onClick={() => onChange(b)}
+            className={`rounded-lg border px-1 py-2 text-xs font-semibold transition ${
+              value === b ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'
+            }`}
+          >
+            {(b / 1000).toLocaleString('ko-KR')}천
+          </button>
+        ))}
+      </div>
+      <p className="text-sm text-slate-700">
+        총 <strong>{layout.totalGames}게임</strong> · 영수증 <strong>{layout.slips}장</strong> (5게임/장, A~E)
+      </p>
+    </div>
+  );
+}
+
 export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void }) {
-  const { draws, latestRound, store, refreshPicks, profile, tickets, addTicket } = useData();
+  const { draws, latestRound, store, refreshPicks, profile, feedbackLogs, tickets, addTicketsBatch } = useData();
   const defaults = useMemo(() => defaultFilters(draws), [draws]);
   const [toast, notify] = useToast();
 
-  const [mode, setMode] = useState<Mode>('A');
-  const [params, setParams] = useState<ModeParams>(DEFAULT_PARAMS);
-  const [nGames, setNGames] = useState(5);
+  /* 자율 분석: 회차 수·최신 회차·복기 기록 수로만 갱신한다 (스펙의 메모이제이션 키). */
+  const plan = useMemo<AutoPilotPlan | null>(
+    () => (draws.length ? analyzeAndBuildPlan(draws, feedbackLogs) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draws.length, latestRound, feedbackLogs.length],
+  );
+
+  /* 공통 입력 */
+  const [engine, setEngine] = useState<'auto' | 'manual'>('auto');
+  const [budgetKrw, setBudgetKrw] = useState(BUDGET_MIN_KRW);
   const [fixedText, setFixedText] = useState('');
   const [excludedText, setExcludedText] = useState('');
+  const [reroll, setReroll] = useState(0);
+
+  /* 수동 설정 (고급) */
+  const [mode, setMode] = useState<Mode>('A');
+  const [params, setParams] = useState<ModeParams>(DEFAULT_PARAMS);
   const [includeBonus, setIncludeBonus] = useState(false);
   const [maxIter, setMaxIter] = useState(DEFAULT_MAX_ITER);
   const [filters, setFilters] = useState<FilterConfig>(() => defaultFilters(draws));
-  const [results, setResults] = useState<GameResult[] | null>(null);
+  const [applyAdaptive, setApplyAdaptive] = useState(false);
+
+  /* 결과 */
+  const [results, setResults] = useState<ShownGame[] | null>(null);
+  const [resultEngine, setResultEngine] = useState<'auto' | 'manual'>('auto');
+  const [resultMode, setResultMode] = useState<Mode>('D');
+  const [resultAdaptive, setResultAdaptive] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** A·B·C 에도 누적 학습 보정을 적용할지 여부. 모드 D 는 항상 적용된다. */
-  const [applyAdaptive, setApplyAdaptive] = useState(false);
-  /** 마지막 생성 결과에 보정이 적용되었는지와 그때 반영된 회차 수. 적용 안 했으면 null. */
-  const [resultAdaptive, setResultAdaptive] = useState<number | null>(null);
-  /** 마지막 생성 결과의 모드 (구매 출처 mode_X 로 기록한다) */
-  const [resultMode, setResultMode] = useState<Mode>('A');
-  /** 구매 등록 대상 회차. null 이면 최신 회차 + 1 */
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [shareSlip, setShareSlip] = useState(1);
+  const [omrPreview, setOmrPreview] = useState<{ slip: number; url: string } | null>(null);
+
+  /* 구매 등록 */
   const [purchaseRound, setPurchaseRound] = useState<number | null>(null);
   const [purchaseMemo, setPurchaseMemo] = useState('');
-  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const [purchaseNotice, setPurchaseNotice] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
 
   const fixed = useMemo(() => parseNumberList(fixedText), [fixedText]);
   const excluded = useMemo(() => parseNumberList(excludedText), [excludedText]);
   const conflicts = useMemo(() => validateConstraints(fixed, excluded), [fixed, excluded]);
+  const budgetError = validateBudget(budgetKrw);
+  const layout = budgetLayout(budgetKrw);
   const target = latestRound + 1;
   const purchaseTarget = purchaseRound ?? target;
   const registeredKeys = useMemo(() => registeredGameKeys(tickets, purchaseTarget), [tickets, purchaseTarget]);
-  const roundOptions = useMemo(() => Array.from(new Set([purchaseTarget, ...Array.from({ length: 20 }, (_, i) => latestRound + 1 - i)])), [purchaseTarget, latestRound]);
-  const games = results ? results.map((r) => r.numbers) : [];
+  const roundOptions = useMemo(
+    () => Array.from(new Set([purchaseTarget, ...Array.from({ length: 20 }, (_, i) => latestRound + 1 - i)])),
+    [purchaseTarget, latestRound],
+  );
+  const slips = useMemo(() => (results ? groupBySlip(results) : []), [results]);
+
+  useEffect(() => {
+    return () => {
+      if (omrPreview) URL.revokeObjectURL(omrPreview.url);
+    };
+  }, [omrPreview]);
+
   const exportRows: ExportGameRow[] = results
     ? results.map((r, i) => ({ index: i + 1, mode: r.mode, numbers: r.numbers, relaxLevel: r.relaxLevel, warnings: r.warnings }))
     : [];
+  const allNumbers = results ? results.map((r) => r.numbers) : [];
+  const resultLabel = resultEngine === 'auto' ? '자율분석' : '추천';
 
-  function setParam<K extends keyof ModeParams>(key: K, value: ModeParams[K]) {
-    setParams((p) => ({ ...p, [key]: value }));
+  function reseed(next: number) {
+    return (plan ? plan.targetRound * 7919 + next * 104729 : next) >>> 0;
   }
 
-  function onGenerate() {
+  function onGenerate(next: 'auto' | 'manual', rerollCount = reroll) {
     setBusy(true);
     setRunError(null);
     // 긴 계산이 버튼 클릭 응답을 막지 않도록 한 틱 뒤에 실행한다.
     setTimeout(() => {
       try {
-        const runFilters: FilterConfig = { ...filters, maxOverlap: nGames >= 2 ? filters.maxOverlap : null };
-        const out = generateGames(draws, {
-          mode,
-          nGames,
-          params,
-          fixed,
-          excluded,
-          filters: runFilters,
-          maxIter,
-          includeBonus,
-          adaptive: profile,
-          applyAdaptiveProfile: applyAdaptive,
-        });
-        setResults(out);
-        setResultMode(mode);
+        const budgetProblem = validateBudget(budgetKrw);
+        if (budgetProblem) throw new LottoConstraintError(budgetProblem);
+        const { totalGames } = budgetLayout(budgetKrw);
+        let shown: ShownGame[];
+        if (next === 'auto') {
+          if (!plan) throw new LottoConstraintError('분석할 데이터가 없습니다.');
+          const games = generateAutoPilotRecommendations(draws, plan, {
+            budgetKrw,
+            fixed,
+            excluded,
+            maxIter: DEFAULT_MAX_ITER,
+            seed: rerollCount === 0 ? undefined : reseed(rerollCount),
+          });
+          shown = games.map((g) => ({
+            numbers: g.numbers,
+            mode: g.mode,
+            relaxLevel: g.relaxLevel,
+            attempts: g.attempts,
+            violations: g.violations,
+            warnings: g.warnings,
+            slipIndex: g.slipIndex,
+            slotLabel: g.slotLabel,
+            roleLabel: g.roleLabel,
+            rationale: g.rationale,
+          }));
+          setResultMode('D');
+          setResultAdaptive(plan.feedbackApplied.applied);
+        } else {
+          const runFilters: FilterConfig = { ...filters, maxOverlap: totalGames >= 2 ? filters.maxOverlap : null };
+          const out = generateGames(draws, {
+            mode,
+            nGames: totalGames,
+            params,
+            fixed,
+            excluded,
+            filters: runFilters,
+            maxIter,
+            includeBonus,
+            adaptive: profile,
+            applyAdaptiveProfile: applyAdaptive,
+          });
+          shown = out.map((g, i) => ({
+            ...g,
+            slipIndex: Math.floor(i / SLIP_GAMES) + 1,
+            slotLabel: SLOT_LABELS[i % SLIP_GAMES],
+            roleLabel: null,
+            rationale: null,
+          }));
+          setResultMode(mode);
+          setResultAdaptive(mode === 'D' || applyAdaptive);
+        }
+        setResults(shown);
+        setResultEngine(next);
+        setEngine(next);
         setSelected(new Set());
+        setCollapsed(new Set());
+        setShareSlip(1);
         setPurchaseNotice(null);
-        setResultAdaptive(mode === 'D' || applyAdaptive ? (profile?.roundsUsed ?? 0) : null);
       } catch (e) {
         setResults(null);
         setRunError(e instanceof LottoConstraintError ? e.message : errorMessage(e));
@@ -186,25 +378,54 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
     }, 20);
   }
 
+  function rerollAuto() {
+    const next = reroll + 1;
+    setReroll(next);
+    onGenerate('auto', next);
+  }
+
+  function returnToAuto() {
+    setReroll(0);
+    onGenerate('auto', 0);
+  }
+
+  function showOmr(slipIndex: number) {
+    if (!results) return;
+    const games = results.filter((g) => g.slipIndex === slipIndex).map((g) => g.numbers);
+    renderOmrSheet(games, target)
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        setOmrPreview((prev) => {
+          if (prev) URL.revokeObjectURL(prev.url);
+          return { slip: slipIndex, url };
+        });
+        setShareSlip(slipIndex);
+      })
+      .catch((e) => notify(errorMessage(e)));
+  }
+
   async function onCopy(kind: 'memo' | 'kakao' | 'link') {
     if (!results) return;
     const text =
       kind === 'memo'
-        ? formatMemo(target, mode, games)
+        ? formatReceiptMemo(target, resultMode, slipsAsNumbers(results))
         : kind === 'kakao'
-          ? formatKakao(target, mode, games)
-          : buildShareUrl(window.location.origin, window.location.pathname, { round: target, mode, games });
+          ? formatReceiptKakao(target, resultMode, slipsAsNumbers(results))
+          : buildShareUrl(window.location.origin, window.location.pathname, { round: target, mode: resultMode, games: allNumbers });
     const ok = await copyText(text);
     notify(ok ? (kind === 'link' ? '공유 링크를 복사했습니다.' : '클립보드에 복사했습니다.') : '복사에 실패했습니다.');
   }
 
   async function onPng(kind: 'card' | 'omr') {
     if (!results) return;
+    const games = results.filter((g) => g.slipIndex === shareSlip).map((g) => g.numbers);
+    if (games.length === 0) return;
     try {
-      const blob = kind === 'card'
-        ? await renderShareCard({ round: target, mode, games })
-        : await renderOmrSheet(games, target);
-      downloadBlob(blob, kind === 'card' ? `lotto-${target}-card.png` : `lotto-${target}-omr.png`);
+      const blob =
+        kind === 'card'
+          ? await renderShareCard({ round: target, mode: resultMode, games })
+          : await renderOmrSheet(games, target);
+      downloadBlob(blob, `lotto-${target}-slip${shareSlip}-${kind}.png`);
       notify('PNG 파일을 저장했습니다.');
     } catch (e) {
       notify(errorMessage(e));
@@ -223,39 +444,43 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
   async function onSave() {
     if (!results || !store) return;
     try {
-      for (const numbers of games) {
-        await store.addPick({ targetRound: target, mode, numbers, memo: '' });
+      for (const numbers of allNumbers) {
+        await store.addPick({ targetRound: target, mode: resultMode, numbers, memo: '' });
       }
       await refreshPicks();
-      notify(`${games.length}개 게임을 보관함에 저장했습니다.`);
+      notify(`${allNumbers.length}개 게임을 보관함에 저장했습니다.`);
     } catch (e) {
       notify(errorMessage(e));
     }
   }
 
-  const runDisabled = busy || draws.length === 0 || conflicts.length > 0;
-
-  /** 선택한 게임(인덱스)을 구매 내역에 등록한다. 같은 회차에 이미 있는 조합은 자동으로 건너뛴다. */
-  async function registerGames(indices: number[]) {
+  /** 선택한 게임을 실제 용지 단위로 나눠 영수증으로 저장한다. 같은 회차의 중복 게임은 건너뛴다. */
+  async function registerIndices(indices: number[]) {
     if (!results || indices.length === 0) return;
-    const picked = indices.map((i) => results[i].numbers);
+    const picked = [...indices].sort((a, b) => a - b).map((i) => results[i]);
+    const built = buildReceiptInputs({
+      round: purchaseTarget,
+      source: `mode_${resultMode}` as TicketSource,
+      selected: picked.map((g) => ({ numbers: g.numbers, slipIndex: g.slipIndex })),
+      existing: tickets,
+      userMemo: purchaseMemo.trim(),
+      autoLabel: resultLabel,
+    });
+    if (built.inputs.length === 0) {
+      setPurchaseNotice({ text: `${purchaseTarget}회 구매 내역에 이미 등록된 조합이라 추가하지 않았습니다.`, tone: 'warn' });
+      return;
+    }
     setPurchaseBusy(true);
     setPurchaseNotice(null);
     try {
-      const r = await addTicket({
-        round: purchaseTarget,
-        source: `mode_${resultMode}` as TicketSource,
-        games: picked,
-        gameSources: null,
-        cost: picked.length * COST_PER_GAME,
-        memo: purchaseMemo.trim(),
+      const r = await addTicketsBatch(
+        built.inputs.map((x) => ({ ...x, source: x.source, gameSources: null })),
+      );
+      const extra = r.skippedGames > 0 ? ` (중복 ${r.skippedGames}게임 제외)` : '';
+      setPurchaseNotice({
+        text: `영수증 ${r.addedTickets}장 (${r.addedGames}게임 · ${won(r.totalCost)})이 ${purchaseTarget}회 구매 내역에 등록되었습니다.${extra}`,
+        tone: 'ok',
       });
-      if (r.added === 0) {
-        setPurchaseNotice({ text: `${purchaseTarget}회 구매 내역에 이미 등록된 조합이라 추가하지 않았습니다.`, tone: 'warn' });
-      } else {
-        const extra = r.skipped > 0 ? ` (이미 등록된 ${r.skipped}게임은 제외)` : '';
-        setPurchaseNotice({ text: `${r.added}게임이 ${purchaseTarget}회 구매 내역에 등록되었습니다.${extra}`, tone: 'ok' });
-      }
       setSelected(new Set());
     } catch (e) {
       setPurchaseNotice({ text: errorMessage(e), tone: 'warn' });
@@ -273,259 +498,237 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
     });
   }
 
-  const allSelected = results !== null && results.length > 0 && selected.size === results.length;
-  const selectableIndices = results ? results.map((_, i) => i).filter((i) => !registeredKeys.has(gameKey(results[i].numbers))) : [];
+  function toggleSlipSelection(indices: number[], registered: Set<number>) {
+    const selectable = indices.filter((i) => !registered.has(i));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const allOn = selectable.length > 0 && selectable.every((i) => next.has(i));
+      for (const i of selectable) {
+        if (allOn) next.delete(i);
+        else next.add(i);
+      }
+      return next;
+    });
+  }
+
+  const registeredIndices = useMemo(() => {
+    const set = new Set<number>();
+    results?.forEach((g, i) => {
+      if (registeredKeys.has(gameKey(g.numbers))) set.add(i);
+    });
+    return set;
+  }, [results, registeredKeys]);
+
+  const runDisabled = busy || draws.length === 0 || conflicts.length > 0 || budgetError !== null || (engine === 'auto' && !plan);
 
   return (
     <div className="space-y-4">
-      <Card title="1. 전략 모드">
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {(['A', 'B', 'C', 'D'] as Mode[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMode(m)}
-              className={`rounded-xl border p-3 text-left text-sm transition ${
-                mode === m ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-slate-200 bg-white text-slate-700'
-              }`}
-            >
-              <span className="block font-bold">{MODE_LABEL[m]}</span>
-              <span className="text-xs text-slate-500">
-                {m === 'A' && '빈도와 미출현 가중치를 섞은 선형 확률'}
-                {m === 'B' && '오래 나오지 않은 번호에 가중치 (콜드 넘버)'}
-                {m === 'C' && '직전 회차 번호의 다음 번호 전이 확률 (마르코프)'}
-                {m === 'D' && 'A·B·C 를 학습된 모드 신뢰도로 섞고 구간·합계 보정을 적용'}
-              </span>
-            </button>
-          ))}
-        </div>
+      {plan && <AutoReport plan={plan} profileRounds={profile?.roundsUsed ?? 0} />}
 
-        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
-          <label className="flex flex-wrap items-center gap-2 font-semibold text-emerald-900">
-            <input
-              type="checkbox"
-              checked={mode === 'D' || applyAdaptive}
-              disabled={mode === 'D'}
-              onChange={(e) => setApplyAdaptive(e.target.checked)}
-            />
-            누적 오답 학습 보정 적용
-            {profile && profile.roundsUsed > 0 ? (
-              <Badge tone="green">학습 {profile.roundsUsed}회 반영 · 강도 {Math.round(profile.learningStrength * 100)}%</Badge>
-            ) : (
-              <Badge tone="slate">학습 이력 없음 · 균형 기준</Badge>
-            )}
-            {mode === 'D' && <Badge tone="blue">모드 D 는 항상 적용</Badge>}
-          </label>
-          <p className="mt-1 text-xs text-emerald-800">
-            반복되는 선택 편향(구간 쏠림·합계·콜드 비중·AC·생일 번호)만 천천히 보정합니다. 학습 이력이 없으면 기준 전략 그대로 동작하며, 당첨 확률을 보장하지 않습니다.
-          </p>
-        </div>
+      {/* 1. 예산 · 자동 추천 */}
+      <Card title={engine === 'auto' ? '1. 자율 분석 추천 (자동)' : '1. 수동 설정 적용 중'}>
+        <div className="space-y-4">
+          <BudgetPicker value={budgetKrw} onChange={setBudgetKrw} />
+          {budgetError && <ErrorText>{budgetError}</ErrorText>}
 
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          {mode === 'A' && (
-            <Section title="빈도 가중 비율 (alpha)">
+          <div className="grid gap-3 md:grid-cols-2">
+            <Section title={`고정수 (최대 ${MAX_FIXED}개, 선택)`}>
               <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={params.alpha}
-                onChange={(e) => setParam('alpha', Number(e.target.value))}
-                className="w-full"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="예: 7, 14, 21"
+                value={fixedText}
+                onChange={(e) => setFixedText(e.target.value)}
               />
-              <p className="text-sm text-slate-600">
-                alpha = {params.alpha.toFixed(2)} (1에 가까우면 빈도, 0에 가까우면 미출현 가중치)
-              </p>
             </Section>
-          )}
-          {mode === 'B' && (
-            <Section title="콜드 넘버 가중 방식">
-              <select
-                className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
-                value={params.coldScheme}
-                onChange={(e) => setParam('coldScheme', e.target.value as ModeParams['coldScheme'])}
-              >
-                <option value="sqrt">√ 완화 (기본)</option>
-                <option value="exp">지수 감쇠 (τ)</option>
-              </select>
-              {params.coldScheme === 'exp' && (
-                <label className="flex items-center gap-2 text-sm">
-                  τ
-                  <input
-                    type="number"
-                    min={0.1}
-                    step={0.5}
-                    className={INPUT}
-                    value={params.coldTau}
-                    onChange={(e) => setParam('coldTau', Number(e.target.value))}
-                  />
-                </label>
-              )}
-            </Section>
-          )}
-          {mode === 'C' && (
-            <Section title="마르코프 스무딩 · 유사도 보정">
-              <label className="flex items-center gap-2 text-sm">
-                라플라스 스무딩
-                <input
-                  type="number"
-                  min={0.01}
-                  step={0.5}
-                  className={INPUT}
-                  value={params.smoothing}
-                  onChange={(e) => setParam('smoothing', Number(e.target.value))}
-                />
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                유사도 보정 강도
-                <input
-                  type="number"
-                  min={0}
-                  step={0.5}
-                  className={INPUT}
-                  value={params.similarityBoost}
-                  onChange={(e) => setParam('similarityBoost', Number(e.target.value))}
-                />
-              </label>
-            </Section>
-          )}
-        </div>
-      </Card>
-
-      <Card title="2. 고정수 · 제외수 · 생성 옵션">
-        <div className="grid gap-4 md:grid-cols-2">
-          <Section title={`고정수 (최대 ${MAX_FIXED}개)`}>
-            <input
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="예: 7, 14, 21"
-              value={fixedText}
-              onChange={(e) => setFixedText(e.target.value)}
-            />
-          </Section>
-          <Section title={`제외수 (최대 ${MAX_EXCLUDED}개)`}>
-            <input
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="예: 13, 42"
-              value={excludedText}
-              onChange={(e) => setExcludedText(e.target.value)}
-            />
-          </Section>
-          <Section title="게임 수">
-            <select
-              className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
-              value={nGames}
-              onChange={(e) => setNGames(Number(e.target.value))}
-            >
-              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>
-                  {n}게임
-                </option>
-              ))}
-            </select>
-          </Section>
-          <Section title="고급 옵션">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={includeBonus} onChange={(e) => setIncludeBonus(e.target.checked)} />
-              보너스 번호도 빈도·미출현 집계에 포함
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              max_iter (게임당 단계별 최대 시도)
+            <Section title={`제외수 (최대 ${MAX_EXCLUDED}개, 선택)`}>
               <input
-                type="number"
-                min={1}
-                max={100000}
-                className={INPUT}
-                value={maxIter}
-                onChange={(e) => setMaxIter(Math.max(1, Number(e.target.value) || 1))}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="예: 13, 42"
+                value={excludedText}
+                onChange={(e) => setExcludedText(e.target.value)}
               />
-            </label>
-          </Section>
-        </div>
-
-        {conflicts.length > 0 && (
-          <div className="mt-3 space-y-1">
-            {conflicts.map((c) => (
-              <ErrorText key={c}>{c}</ErrorText>
-            ))}
+            </Section>
           </div>
-        )}
-      </Card>
-
-      <Card title="3. 조건 필터 (역대 통계 기준 기본값)">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <RangeField
-            label="합계 범위"
-            value={filters.sumRange}
-            fallback={defaults.sumRange ?? [100, 175]}
-            onChange={(v) => setFilters((f) => ({ ...f, sumRange: v }))}
-          />
-          <RangeField
-            label="홀수 개수 범위"
-            value={filters.oddRange}
-            fallback={[1, 5]}
-            onChange={(v) => setFilters((f) => ({ ...f, oddRange: v }))}
-          />
-          <RangeField
-            label="저번호(1~22) 개수 범위"
-            value={filters.lowRange}
-            fallback={[1, 5]}
-            onChange={(v) => setFilters((f) => ({ ...f, lowRange: v }))}
-          />
-          <ScalarField
-            label="최소 AC값"
-            value={filters.minAc}
-            fallback={7}
-            min={0}
-            max={10}
-            onChange={(v) => setFilters((f) => ({ ...f, minAc: v }))}
-          />
-          <ScalarField
-            label="최대 연번 쌍 수"
-            value={filters.maxConsecutive}
-            fallback={2}
-            min={0}
-            max={5}
-            onChange={(v) => setFilters((f) => ({ ...f, maxConsecutive: v }))}
-          />
-          {nGames >= 2 ? (
-            <ScalarField
-              label="게임 간 최대 중복 번호 수"
-              value={filters.maxOverlap}
-              fallback={3}
-              min={0}
-              max={5}
-              onChange={(v) => setFilters((f) => ({ ...f, maxOverlap: v }))}
-            />
-          ) : (
-            <div className="rounded-xl border border-dashed border-slate-300 p-3 text-xs text-slate-500">
-              게임 간 중복 제한은 2게임 이상일 때 적용됩니다.
+          {conflicts.length > 0 && (
+            <div className="space-y-1">
+              {conflicts.map((c) => (
+                <ErrorText key={c}>{c}</ErrorText>
+              ))}
             </div>
           )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            {engine === 'auto' ? (
+              <Button variant="primary" disabled={runDisabled} onClick={() => onGenerate('auto')} className="px-5 py-3 text-base">
+                {busy ? '생성 중…' : `${won(budgetKrw)} (${layout.slips}장 · ${layout.totalGames}게임) 자동 분석 추천받기`}
+              </Button>
+            ) : (
+              <Button onClick={returnToAuto} disabled={busy || !plan} className="px-5 py-3 text-base">
+                시스템 자동 분석으로 복귀
+              </Button>
+            )}
+            {results && engine === 'auto' && (
+              <Button onClick={rerollAuto} disabled={busy}>
+                다른 조합 다시 뽑기
+              </Button>
+            )}
+          </div>
+          {runError && <ErrorText>{runError}</ErrorText>}
         </div>
-        <p className="mt-3 text-xs text-slate-500">
-          조건을 max_iter 안에 만족하지 못하면 필터를 한 단계씩 완화하고, 그래도 안 되면 위반이 가장 적은 조합을 보여줍니다.
-        </p>
       </Card>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" disabled={runDisabled} onClick={onGenerate} className="px-5 py-3 text-base">
-          {busy ? '생성 중…' : `${nGames}게임 생성하기`}
-        </Button>
-        <span className="text-sm text-slate-500">
-          {target}회 대상 · 1게임 {COST_PER_GAME.toLocaleString('ko-KR')}원 기준 {(nGames * COST_PER_GAME).toLocaleString('ko-KR')}원
-        </span>
-      </div>
-      {runError && <ErrorText>{runError}</ErrorText>}
+      {/* 2. 고급 설정 (수동, 접힘) */}
+      <details className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <summary className="cursor-pointer text-sm font-bold text-slate-800">고급 설정: 전략·가중치 직접 조정 (전문가용)</summary>
+        <div className="mt-4 space-y-4">
+          <p className="text-xs text-slate-600">
+            아래 설정은 사용자가 직접 지정한 전략으로 생성합니다. 예산과 영수증 분할 등록은 자동 추천과 동일하게 적용됩니다.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {(['A', 'B', 'C', 'D'] as Mode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                className={`rounded-xl border p-3 text-left text-sm transition ${
+                  mode === m ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                <span className="block font-bold">{MODE_LABEL[m]}</span>
+                <span className="text-xs text-slate-500">
+                  {m === 'A' && '빈도와 미출현 가중치를 섞은 선형 확률'}
+                  {m === 'B' && '오래 나오지 않은 번호에 가중치 (콜드 넘버)'}
+                  {m === 'C' && '직전 회차 번호의 다음 번호 전이 확률 (마르코프)'}
+                  {m === 'D' && 'A·B·C 를 학습된 모드 신뢰도로 섞고 구간·합계 보정을 적용'}
+                </span>
+              </button>
+            ))}
+          </div>
 
+          <div className="grid gap-4 md:grid-cols-2">
+            {mode === 'A' && (
+              <Section title="빈도 가중 비율 (alpha)">
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={params.alpha}
+                  onChange={(e) => setParams((p) => ({ ...p, alpha: Number(e.target.value) }))}
+                  className="w-full"
+                />
+                <p className="text-sm text-slate-600">alpha = {params.alpha.toFixed(2)} (1에 가까우면 빈도, 0에 가까우면 미출현 가중치)</p>
+              </Section>
+            )}
+            {mode === 'B' && (
+              <Section title="콜드 넘버 가중 방식">
+                <select
+                  className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                  value={params.coldScheme}
+                  onChange={(e) => setParams((p) => ({ ...p, coldScheme: e.target.value as ModeParams['coldScheme'] }))}
+                >
+                  <option value="sqrt">√ 완화 (기본)</option>
+                  <option value="exp">지수 감쇠 (τ)</option>
+                </select>
+                {params.coldScheme === 'exp' && (
+                  <label className="flex items-center gap-2 text-sm">
+                    τ
+                    <input
+                      type="number"
+                      min={0.1}
+                      step={0.5}
+                      className={INPUT}
+                      value={params.coldTau}
+                      onChange={(e) => setParams((p) => ({ ...p, coldTau: Number(e.target.value) }))}
+                    />
+                  </label>
+                )}
+              </Section>
+            )}
+            {mode === 'C' && (
+              <Section title="마르코프 스무딩 · 유사도 보정">
+                <label className="flex items-center gap-2 text-sm">
+                  라플라스 스무딩
+                  <input
+                    type="number"
+                    min={0.01}
+                    step={0.5}
+                    className={INPUT}
+                    value={params.smoothing}
+                    onChange={(e) => setParams((p) => ({ ...p, smoothing: Number(e.target.value) }))}
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  유사도 보정 강도
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    className={INPUT}
+                    value={params.similarityBoost}
+                    onChange={(e) => setParams((p) => ({ ...p, similarityBoost: Number(e.target.value) }))}
+                  />
+                </label>
+              </Section>
+            )}
+            <Section title="누적 학습 · 고급 옵션">
+              <label className="flex flex-wrap items-center gap-2 text-sm font-semibold text-emerald-900">
+                <input type="checkbox" checked={mode === 'D' || applyAdaptive} disabled={mode === 'D'} onChange={(e) => setApplyAdaptive(e.target.checked)} />
+                누적 오답 학습 보정 적용
+                {profile && profile.roundsUsed > 0 ? (
+                  <Badge tone="green">학습 {profile.roundsUsed}회 반영</Badge>
+                ) : (
+                  <Badge tone="slate">학습 이력 없음 · 균형 기준</Badge>
+                )}
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={includeBonus} onChange={(e) => setIncludeBonus(e.target.checked)} />
+                보너스 번호도 빈도·미출현 집계에 포함
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                max_iter (게임당 단계별 최대 시도)
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  className={INPUT}
+                  value={maxIter}
+                  onChange={(e) => setMaxIter(Math.max(1, Number(e.target.value) || 1))}
+                />
+              </label>
+            </Section>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <RangeField label="합계 범위" value={filters.sumRange} fallback={defaults.sumRange ?? [100, 175]} onChange={(v) => setFilters((f) => ({ ...f, sumRange: v }))} />
+            <RangeField label="홀수 개수 범위" value={filters.oddRange} fallback={[1, 5]} onChange={(v) => setFilters((f) => ({ ...f, oddRange: v }))} />
+            <RangeField label="저번호(1~22) 개수 범위" value={filters.lowRange} fallback={[1, 5]} onChange={(v) => setFilters((f) => ({ ...f, lowRange: v }))} />
+            <ScalarField label="최소 AC값" value={filters.minAc} fallback={7} min={0} max={10} onChange={(v) => setFilters((f) => ({ ...f, minAc: v }))} />
+            <ScalarField label="최대 연번 쌍 수" value={filters.maxConsecutive} fallback={2} min={0} max={5} onChange={(v) => setFilters((f) => ({ ...f, maxConsecutive: v }))} />
+            <ScalarField label="게임 간 최대 중복 번호 수" value={filters.maxOverlap} fallback={3} min={0} max={5} onChange={(v) => setFilters((f) => ({ ...f, maxOverlap: v }))} />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" disabled={runDisabled} onClick={() => onGenerate('manual')}>
+              {busy ? '생성 중…' : `수동 설정 적용 (${won(budgetKrw)} · ${layout.totalGames}게임)`}
+            </Button>
+            {engine === 'manual' && (
+              <Button onClick={returnToAuto} disabled={busy || !plan}>
+                시스템 자동 분석으로 복귀
+              </Button>
+            )}
+          </div>
+        </div>
+      </details>
+
+      {/* 3. 결과 */}
       {results && (
         <Card
-          title={`추천 결과 · ${target}회 대상`}
+          title={`추천 결과 · ${target}회 대상 · ${results.length}게임 · ${slips.length}장`}
           action={
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => onCopy('memo')}>메모 복사</Button>
               <Button onClick={() => onCopy('kakao')}>카카오톡 복사</Button>
-              <Button onClick={() => onPng('card')}>결과 카드 PNG</Button>
-              <Button onClick={() => onPng('omr')}>OMR 가이드 PNG</Button>
               <Button onClick={() => onCopy('link')}>공유 링크</Button>
               <Button variant="primary" onClick={onSave} disabled={!store}>
                 보관함 저장
@@ -535,11 +738,26 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
             </div>
           }
         >
-          {resultAdaptive !== null && (
+          {resultAdaptive && (
             <p className="mb-3 text-xs text-emerald-800">
-              ✓ 누적 학습 보정 적용됨 ({resultAdaptive > 0 ? `${resultAdaptive}회 학습 반영` : '학습 이력 없음 → 균형 기준'})
+              ✓ 누적 학습 보정 적용됨 · {resultEngine === 'auto' ? '자율 분석 계획에 반영' : '수동 설정'}
             </p>
           )}
+
+          {/* 용지 빠른 이동 · 전체 펼치기 */}
+          {slips.length > 1 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+              {slips.map((s) => (
+                <a key={s.slipIndex} href={`#slip-${s.slipIndex}`} className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-700 hover:bg-slate-100">
+                  {s.slipIndex}장
+                </a>
+              ))}
+              <Button onClick={() => setCollapsed(new Set())}>전체 펼치기</Button>
+              <Button onClick={() => setCollapsed(new Set(slips.map((s) => s.slipIndex)))}>전체 접기</Button>
+            </div>
+          )}
+
+          {/* 구매 등록 바 */}
           <div className="mb-3 space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
             <div className="flex flex-wrap items-end gap-3">
               <label className="space-y-1 text-sm">
@@ -567,75 +785,152 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
               </label>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => setSelected(allSelected ? new Set() : new Set(selectableIndices))} disabled={selectableIndices.length === 0}>
-                {allSelected ? '전체 해제' : '전체 선택'}
+              <Button
+                variant="primary"
+                disabled={purchaseBusy || selected.size === 0}
+                onClick={() => registerIndices([...selected])}
+              >
+                {purchaseBusy
+                  ? '등록 중…'
+                  : `선택한 ${selected.size}게임 · ${Math.ceil(selected.size / SLIP_GAMES)}장 영수증 분할 등록 (${won(selected.size * COST_PER_GAME)})`}
               </Button>
-              <Button variant="primary" disabled={purchaseBusy || selected.size === 0} onClick={() => registerGames([...selected].sort((a, b) => a - b))}>
-                {purchaseBusy ? '등록 중…' : `선택한 ${selected.size}게임 이번 회차 구매 등록`}
+              <Button onClick={() => setSelected(new Set(results.map((_, i) => i).filter((i) => !registeredIndices.has(i))))}>
+                전체 선택
               </Button>
-              <span className="text-xs text-slate-600">출처: 모드 {resultMode} 추천 · 1게임 {COST_PER_GAME.toLocaleString('ko-KR')}원</span>
+              <Button onClick={() => setSelected(new Set())}>선택 해제</Button>
+              <span className="text-xs text-slate-600">
+                출처 {resultLabel} · 모드 {resultMode} · 1게임 {won(COST_PER_GAME)}
+              </span>
             </div>
             {purchaseNotice && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className={purchaseNotice.tone === 'ok' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{purchaseNotice.text}</span>
-                {purchaseNotice.tone === 'ok' && onOpenFeedback && (
-                  <Button onClick={onOpenFeedback}>구매 복기 탭으로 이동</Button>
-                )}
+                {purchaseNotice.tone === 'ok' && onOpenFeedback && <Button onClick={onOpenFeedback}>구매 복기 탭으로 이동</Button>}
               </div>
             )}
           </div>
-          <div className="space-y-3">
-            {results.map((g, i) => {
-              const m = gameMetrics(g.numbers);
-              const isRegistered = registeredKeys.has(gameKey(g.numbers));
+
+          {/* 용지 PNG · OMR 미리보기 */}
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm">
+            <span className="font-semibold text-slate-700">용지 선택</span>
+            <select className="rounded-lg border border-slate-300 px-2 py-1 text-sm" value={shareSlip} onChange={(e) => setShareSlip(Number(e.target.value))}>
+              {slips.map((s) => (
+                <option key={s.slipIndex} value={s.slipIndex}>
+                  {s.slipIndex}장 ({s.indices.length}게임)
+                </option>
+              ))}
+            </select>
+            <Button onClick={() => onPng('card')}>결과 카드 PNG</Button>
+            <Button onClick={() => onPng('omr')}>OMR 가이드 PNG</Button>
+            <Button onClick={() => showOmr(shareSlip)}>OMR 미리보기</Button>
+            {omrPreview && omrPreview.slip === shareSlip && (
+              // 생성된 OMR 가이드 미리보기 (blob URL)
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={omrPreview.url} alt={`${shareSlip}장 OMR 가이드`} className="max-h-64 rounded-lg border border-slate-200" />
+            )}
+          </div>
+
+          <div className="space-y-4">
+            {slips.map((slip) => {
+              const slipRegistered = slip.indices.every((i) => registeredIndices.has(i));
+              const selectableHere = slip.indices.filter((i) => !registeredIndices.has(i));
+              const slipSelected = selectableHere.length > 0 && selectableHere.every((i) => selected.has(i));
+              const isCollapsed = collapsed.has(slip.slipIndex);
               return (
-                <div key={i} className="rounded-xl border border-slate-200 p-3">
-                  <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4"
-                      aria-label={`게임 ${i + 1} 선택`}
-                      checked={selected.has(i)}
-                      disabled={isRegistered}
-                      onChange={() => toggleSelected(i)}
-                    />
-                    <span className="font-bold">게임 {i + 1}</span>
-                    <Badge tone="blue">모드 {g.mode}</Badge>
-                    {resultAdaptive !== null && <Badge tone="green">누적 학습 보정</Badge>}
-                    {g.relaxLevel === 0 ? (
-                      <Badge tone="green">모든 조건 충족</Badge>
-                    ) : (
-                      <Badge tone="amber">조건 완화 {g.relaxLevel}단계</Badge>
-                    )}
-                    <span className="text-xs text-slate-500">시도 {g.attempts.toLocaleString('ko-KR')}회</span>
-                    <span className="ml-auto">
-                      {isRegistered ? (
-                        <Badge tone="green">구매 등록됨 ({purchaseTarget}회)</Badge>
-                      ) : (
-                        <Button onClick={() => registerGames([i])} disabled={purchaseBusy}>
-                          이 게임 구매 등록
-                        </Button>
-                      )}
+                <section key={slip.slipIndex} id={`slip-${slip.slipIndex}`} className="scroll-mt-4 rounded-2xl border-2 border-slate-300 bg-white p-3">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4"
+                        aria-label={`${slip.slipIndex}장 5게임 선택`}
+                        checked={slipSelected}
+                        disabled={selectableHere.length === 0}
+                        onChange={() => toggleSlipSelection(slip.indices, registeredIndices)}
+                      />
+                      이 용지 {slip.indices.length}게임 선택/해제
+                    </label>
+                    <span className="text-sm font-bold text-slate-800">
+                      {slip.slipIndex}장 ({won(slip.indices.length * COST_PER_GAME)})
+                    </span>
+                    {slipRegistered ? (
+                      <Badge tone="green">1장 등록 완료</Badge>
+                    ) : null}
+                    <span className="ml-auto flex flex-wrap gap-2">
+                      <Button onClick={() => showOmr(slip.slipIndex)}>이 용지 OMR 보기</Button>
+                      <Button onClick={() => registerIndices(selectableHere)} disabled={purchaseBusy || selectableHere.length === 0}>
+                        이 용지 1장 구매 등록
+                      </Button>
+                      <Button onClick={() => setCollapsed((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(slip.slipIndex)) next.delete(slip.slipIndex);
+                        else next.add(slip.slipIndex);
+                        return next;
+                      })}>
+                        {isCollapsed ? '펼치기' : '접기'}
+                      </Button>
                     </span>
                   </div>
-                  <BallRow numbers={g.numbers} />
-                  <p className="mt-2 text-xs text-slate-600">
-                    합 {m.sum} · 홀{m.odd}:짝{m.even} · 저{m.low}:고{m.high} · AC {m.ac} · 연번 {m.consecutive}쌍
-                  </p>
-                  {g.violations.length > 0 && (
-                    <p className="mt-1 text-xs font-semibold text-rose-600">
-                      max_iter 안에 조건을 만족하지 못해 위반이 가장 적은 조합입니다: {g.violations.join(', ')}
-                    </p>
+
+                  {!isCollapsed && (
+                    <div className="space-y-3">
+                      {slip.indices.map((i) => {
+                        const g = results[i];
+                        const m = gameMetrics(g.numbers);
+                        const registered = registeredIndices.has(i);
+                        return (
+                          <div key={i} className="rounded-xl border border-slate-200 p-3">
+                            <div className="mb-2 flex flex-wrap items-center gap-2">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4"
+                                aria-label={`${g.slipIndex}장 ${g.slotLabel} 게임 선택`}
+                                checked={selected.has(i)}
+                                disabled={registered}
+                                onChange={() => toggleSelected(i)}
+                              />
+                              <Badge tone="slate">슬롯 {g.slotLabel}</Badge>
+                              {g.roleLabel && <Badge tone="blue">{g.roleLabel}</Badge>}
+                              {g.relaxLevel === 0 ? (
+                                <Badge tone="green">모든 조건 충족</Badge>
+                              ) : (
+                                <Badge tone="amber">조건 완화 {g.relaxLevel}단계</Badge>
+                              )}
+                              <span className="ml-auto">
+                                {registered ? (
+                                  <Badge tone="green">구매 등록됨 ({purchaseTarget}회)</Badge>
+                                ) : (
+                                  <Button onClick={() => registerIndices([i])} disabled={purchaseBusy}>
+                                    구매 등록
+                                  </Button>
+                                )}
+                              </span>
+                            </div>
+                            <BallRow numbers={g.numbers} />
+                            <p className="mt-2 text-xs text-slate-600">
+                              합 {m.sum} · 홀{m.odd}:짝{m.even} · 저{m.low}:고{m.high} · AC {m.ac} · 연번 {m.consecutive}쌍
+                            </p>
+                            {g.rationale && <p className="mt-1 text-xs text-slate-500">근거: {g.rationale}</p>}
+                            {g.violations.length > 0 && (
+                              <p className="mt-1 text-xs font-semibold text-rose-600">
+                                max_iter 안에 조건을 만족하지 못해 위반이 가장 적은 조합입니다: {g.violations.join(', ')}
+                              </p>
+                            )}
+                            {g.warnings.map((w) => (
+                              <p key={w} className="mt-1 text-xs text-amber-700">
+                                ⓘ {w}
+                              </p>
+                            ))}
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
-                  {g.warnings.map((w) => (
-                    <p key={w} className="mt-1 text-xs text-amber-700">
-                      ⓘ {w}
-                    </p>
-                  ))}
-                </div>
+                </section>
               );
             })}
           </div>
+
           <p className="mt-3 text-xs text-slate-500">
             로또는 매 회차 독립 추첨입니다. 이 결과는 통계 조건을 맞춘 참고용 조합이며 당첨을 보장하지 않습니다.
           </p>

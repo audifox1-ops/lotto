@@ -1,5 +1,5 @@
 import { computeAdaptiveProfile } from './adaptive';
-import { COST_PER_GAME, NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
+import { COST_PER_GAME, NUM_MAX, NUM_MIN, PICK_COUNT, SLIP_GAMES } from './constants';
 import { analyzeRound, coldSetBefore, type RoundEntry } from './postmortem';
 import type { Draw, FeedbackLog, LearningSettings, PurchaseTicket, TicketSource } from './types';
 
@@ -25,6 +25,15 @@ export type TicketInput = Omit<PurchaseTicket, 'id' | 'createdAt'>;
 export interface TicketAddResult {
   added: number;
   skipped: number;
+}
+
+/** 영수증 여러 장을 한 번에 저장한 결과 */
+export interface TicketBatchResult {
+  /** 저장된 영수증 장 수 (빈 영수증은 만들지 않는다) */
+  addedTickets: number;
+  addedGames: number;
+  skippedGames: number;
+  totalCost: number;
 }
 
 /** 게임 번호 조합의 정규 키. 순서와 무관하게 같은 조합이면 같은 키다. */
@@ -230,5 +239,108 @@ export function buildFeedbackLogs(
     logs,
     upserts: logs.filter((l) => changed.has(l.round)),
     removedRounds,
+  };
+}
+
+/* ------------------------------------------------------------ 영수증 단위 */
+
+/** 용지 한 장에 담는 게임 수 (실제 복권 용지와 같다) */
+export const RECEIPT_GAME_LIMIT = SLIP_GAMES;
+
+/** 용지 번호가 붙은 게임 (자율 추천 결과 등). slipIndex 가 없으면 용지 구분 없이 순서대로 나눈다. */
+export interface SlipGame {
+  numbers: number[];
+  slipIndex?: number | null;
+}
+
+export interface ReceiptDraft {
+  /** 원래 용지 번호 (없으면 null) */
+  slipIndex: number | null;
+  /** 오름차순 정렬된 게임들 (최대 RECEIPT_GAME_LIMIT 게임) */
+  games: number[][];
+}
+
+/**
+ * 선택된 게임을 실제 복권 용지 단위로 나눈다.
+ * - 같은 slipIndex 끼리 한 장으로 묶는다.
+ * - 한 묶음이 RECEIPT_GAME_LIMIT 을 넘으면 입력 순서대로 5게임씩 나눈다.
+ * - 용지 번호가 없는 게임은 입력 순서대로 5게임씩 묶는다.
+ * 결과는 처음 등장한 순서를 따른다.
+ */
+export function splitGamesIntoReceipts(games: SlipGame[], limit = RECEIPT_GAME_LIMIT): ReceiptDraft[] {
+  const groups = new Map<string, { slipIndex: number | null; games: number[][] }>();
+  for (const g of games) {
+    const key = g.slipIndex != null ? `slip-${g.slipIndex}` : 'free';
+    const group = groups.get(key) ?? { slipIndex: g.slipIndex ?? null, games: [] };
+    group.games.push([...g.numbers].sort((a, b) => a - b));
+    groups.set(key, group);
+  }
+  const out: ReceiptDraft[] = [];
+  for (const group of groups.values()) {
+    for (let i = 0; i < group.games.length; i += limit) {
+      out.push({ slipIndex: group.slipIndex, games: group.games.slice(i, i + limit) });
+    }
+  }
+  return out;
+}
+
+/** 영수증 메모. 여러 장이면 장 번호를 붙이고, 1장이면 사용자 메모 또는 "○○ 1장" 으로 쓴다. */
+export function receiptMemo(userMemo: string, ordinal: number, total: number, autoLabel: string): string {
+  const memo = userMemo.trim();
+  if (total <= 1) return memo || `${autoLabel} 1장`;
+  return memo ? `${memo} (${ordinal}/${total}장)` : `${autoLabel} ${ordinal}/${total}장`;
+}
+
+export interface ReceiptBuildInput {
+  round: number;
+  source: TicketSource;
+  /** 선택된 게임 (순서 유지) */
+  selected: SlipGame[];
+  /** 같은 저장소의 전체 구매 내역. 같은 회차의 기존 조합은 제외한다. */
+  existing: PurchaseTicket[];
+  userMemo: string;
+  /** 메모가 비었을 때 쓰는 라벨 (예: '자율분석', '추천') */
+  autoLabel: string;
+}
+
+export interface ReceiptBuildResult {
+  /** 실제로 저장할 영수증들. 빈 영수증은 만들지 않는다. */
+  inputs: Omit<PurchaseTicket, 'id' | 'createdAt'>[];
+  addedGames: number;
+  skippedGames: number;
+  totalCost: number;
+}
+
+/**
+ * 선택 게임을 중복 제거 → 용지 분할 → 장 번호 메모 순서로 영수증 입력을 만든다.
+ * 기존 구매 내역과 입력 안의 중복은 모두 건너뛰며, 중복으로 비게 된 영수증은 만들지 않는다.
+ */
+export function buildReceiptInputs(input: ReceiptBuildInput): ReceiptBuildResult {
+  const seen = registeredGameKeys(input.existing, input.round);
+  const fresh: SlipGame[] = [];
+  let skippedGames = 0;
+  for (const g of input.selected) {
+    const key = gameKey(g.numbers);
+    if (seen.has(key)) {
+      skippedGames += 1;
+      continue;
+    }
+    seen.add(key);
+    fresh.push(g);
+  }
+  const drafts = splitGamesIntoReceipts(fresh);
+  const inputs = drafts.map((d, i) => ({
+    round: input.round,
+    source: input.source,
+    games: d.games,
+    gameSources: null,
+    cost: d.games.length * COST_PER_GAME,
+    memo: receiptMemo(input.userMemo, i + 1, drafts.length, input.autoLabel),
+  }));
+  return {
+    inputs,
+    addedGames: fresh.length,
+    skippedGames,
+    totalCost: fresh.length * COST_PER_GAME,
   };
 }
