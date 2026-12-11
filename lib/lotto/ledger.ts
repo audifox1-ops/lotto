@@ -188,6 +188,42 @@ export function evaluateMonthlyBudget(ledger: LottoLedger, currentMonth: string,
 export const DEFAULT_MONTHLY_BUDGET_KRW = 100_000;
 export const MONTHLY_BUDGET_MIN_KRW = 10_000;
 export const MONTHLY_BUDGET_STORAGE_KEY = 'lotto.v2.monthlyBudget';
+export const MONTHLY_BUDGET_CHANGED_EVENT = 'lotto:monthly-budget-changed';
+
+/** 입력·백업에서 온 월간 상한 값을 검사한다. null(해제) 또는 최소 금액 이상의 숫자만 통과하고, 그 밖이면 undefined. */
+export function normalizeMonthlyBudget(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isFinite(value) && value >= MONTHLY_BUDGET_MIN_KRW) return Math.round(value);
+  return undefined;
+}
+
+/** 저장된 월간 상한을 읽는다. 저장값이 없거나 잘못되었으면 undefined (호출 측이 기본값을 쓴다). */
+export function readMonthlyBudget(): number | null | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return parseStoredBudget(window.localStorage.getItem(MONTHLY_BUDGET_STORAGE_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+/** 월간 상한을 저장하고 구독자에게 알린다. null 은 상한 해제. 호출 전에 normalizeMonthlyBudget 으로 검사한다. */
+export function saveMonthlyBudget(limit: number | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MONTHLY_BUDGET_STORAGE_KEY, JSON.stringify({ limit }));
+  } catch {
+    // 저장소를 쓸 수 없으면 이번 화면에서만 유지된다.
+  }
+  window.dispatchEvent(new Event(MONTHLY_BUDGET_CHANGED_EVENT));
+}
+
+/** 월간 상한이 바뀔 때마다 호출된다. 구독을 끊는 함수를 돌려준다. */
+export function subscribeMonthlyBudget(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  window.addEventListener(MONTHLY_BUDGET_CHANGED_EVENT, listener);
+  return () => window.removeEventListener(MONTHLY_BUDGET_CHANGED_EVENT, listener);
+}
 
 /**
  * 저장된 월간 상한을 해석한다.

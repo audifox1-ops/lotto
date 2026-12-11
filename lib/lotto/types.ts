@@ -123,6 +123,9 @@ export type GameSource = 'auto' | 'manual' | 'semi_auto';
 
 export type TicketSource = GameSource | 'mixed' | 'mode_A' | 'mode_B' | 'mode_C' | 'mode_D';
 
+/** 게임의 구매 방식 (화면 표기용 짧은 이름: auto=자동, manual=수동, semi=반자동) */
+export type PlayType = 'auto' | 'manual' | 'semi';
+
 /** 실제로 구매한 내역 (회차 단위, 게임은 여러 개 가능) */
 export interface PurchaseTicket {
   id: string;
@@ -133,6 +136,8 @@ export interface PurchaseTicket {
   games: number[][];
   /** 게임별 구매 방식 (QR 영수증 등 개별 출처를 알 때만 채움) */
   gameSources?: GameSource[] | null;
+  /** 게임별 자동·수동·반자동 구분 (QR 영수증에서 온 구매만 채워진다). gameSources 와 같은 뜻이며 화면 배지용이다. */
+  playTypes?: PlayType[];
   /** 총 비용 (게임당 1,000원) */
   cost: number;
   memo: string;

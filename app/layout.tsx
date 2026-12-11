@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -33,7 +34,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* eslint-disable-next-line @next/next/no-css-tags */}
         <link rel="stylesheet" href={PRETENDARD_CSS} />
       </head>
-      <body className="min-h-screen bg-slate-50 font-sans text-slate-800 antialiased">{children}</body>
+      <body className="min-h-screen bg-slate-50 font-sans text-slate-800 antialiased">
+        {children}
+        <Analytics />
+      </body>
     </html>
   );
 }

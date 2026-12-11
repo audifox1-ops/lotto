@@ -13,6 +13,8 @@ import {
   type TicketInput,
 } from '@/lib/lotto/feedback';
 import { mergeDraws } from '@/lib/lotto/parser';
+import { loadPresets, mergePresetsForRestore, savePresets } from '@/lib/lotto/presets';
+import { saveMonthlyBudget } from '@/lib/lotto/ledger';
 import type {
   AdaptiveProfile,
   DataReport,
@@ -76,6 +78,10 @@ export interface BackupRestoreResult {
   skippedTickets: number;
   picks: number;
   skippedPicks: number;
+  /** 새로 추가된 번호 프리셋 수. 백업에 프리셋이 없었으면 0 */
+  presetsAdded: number;
+  /** 백업의 월간 예산 상한을 적용했는지. 구버전 백업이면 false(현재 설정 유지) */
+  monthlyBudgetRestored: boolean;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -222,10 +228,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const skipped = split.duplicateIndex.length;
       if (split.fresh.length === 0) return { added: 0, skipped };
       const gameSources = input.gameSources ? split.freshIndex.map((i) => input.gameSources![i]) : null;
+      const playTypes = input.playTypes ? split.freshIndex.map((i) => input.playTypes![i]) : undefined;
       await st.addTicket({
         ...input,
         games: split.fresh,
         gameSources,
+        playTypes,
         cost: split.fresh.length * COST_PER_GAME,
       });
       await syncFeedback(st, drawsRef.current);
@@ -251,21 +259,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (!seen.has(input.round)) seen.set(input.round, registeredGameKeys(existing, input.round));
         const keys = seen.get(input.round)!;
         const fresh: number[][] = [];
-        for (const g of input.games) {
+        const freshIdx: number[] = [];
+        input.games.forEach((g, gi) => {
           const key = gameKey(g);
           if (keys.has(key)) {
             skippedGames += 1;
-            continue;
+            return;
           }
           keys.add(key);
           fresh.push(g);
-        }
+          freshIdx.push(gi);
+        });
         if (fresh.length === 0) continue;
         addedGames += fresh.length;
         accepted.push({
           ...input,
           games: fresh,
           gameSources: null,
+          playTypes: input.playTypes ? freshIdx.map((i) => input.playTypes![i]) : undefined,
           cost: fresh.length * COST_PER_GAME,
         });
       }
@@ -335,6 +346,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             source: t.source,
             games: t.games,
             gameSources: t.gameSources,
+            playTypes: t.playTypes,
             cost: t.cost,
             memo: t.memo,
           })),
@@ -346,6 +358,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       if (backup.feedback_logs.length > 0) await st.saveFeedbackLogs(backup.feedback_logs, []);
       await st.saveLearningSettings(backup.learning_settings);
+
+      // 프리셋과 월간 예산은 브라우저 저장소에만 있다. 구독자가 바로 다시 그리도록 저장 함수가 알림을 보낸다.
+      let presetsAdded = 0;
+      if (backup.number_presets !== undefined) {
+        const merged = mergePresetsForRestore(loadPresets(), backup.number_presets);
+        savePresets(merged.list);
+        presetsAdded = merged.added;
+      }
+      const monthlyBudgetRestored = backup.monthly_budget !== undefined;
+      if (backup.monthly_budget !== undefined) saveMonthlyBudget(backup.monthly_budget);
+
       await syncFeedback(st, drawsRef.current);
       await refreshPicks();
       return {
@@ -354,6 +377,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         skippedTickets: backup.purchase_tickets.length - ticketsToAdd.length,
         picks: picksToAdd.length,
         skippedPicks: backup.saved_picks.length - picksToAdd.length,
+        presetsAdded,
+        monthlyBudgetRestored,
       };
     },
     [applyDraws, syncFeedback, refreshPicks],

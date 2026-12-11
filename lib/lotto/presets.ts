@@ -8,6 +8,7 @@ import type { Draw } from './types';
  */
 
 export const PRESET_STORAGE_KEY = 'lotto_number_presets';
+export const PRESETS_CHANGED_EVENT = 'lotto:presets-changed';
 export const MAX_PRESETS = 5;
 export const PRESET_NAME_MAX = 20;
 export const HOT_TOP_N = 10;
@@ -96,15 +97,11 @@ export function removePreset(list: NumberPreset[], id: string): NumberPreset[] {
   return list.filter((p) => p.id !== id);
 }
 
-/** 저장된 JSON 을 읽는다. 형식이 맞지 않는 항목은 버리고, 최대 개수를 넘는 항목도 버린다. */
-export function parsePresetList(raw: string | null): NumberPreset[] {
-  if (!raw) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
-  }
+/**
+ * 이미 JSON 으로 읽은 값에서 형식이 맞는 프리셋만 골라낸다.
+ * 이름·id 가 겹치는 항목과 최대 개수를 넘는 항목은 버린다.
+ */
+export function sanitizePresetItems(parsed: unknown): NumberPreset[] {
   if (!Array.isArray(parsed)) return [];
   const out: NumberPreset[] = [];
   for (const item of parsed) {
@@ -125,8 +122,44 @@ export function parsePresetList(raw: string | null): NumberPreset[] {
   return out;
 }
 
+/** 저장된 JSON 문자열을 읽는다. 깨진 JSON 이면 빈 목록. */
+export function parsePresetList(raw: string | null): NumberPreset[] {
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  return sanitizePresetItems(parsed);
+}
+
 export function serializePresetList(list: NumberPreset[]): string {
   return JSON.stringify(list);
+}
+
+/**
+ * 백업에서 읽은 프리셋을 현재 목록에 합친다. 같은 이름은 건너뛰고, 최대 개수를 넘지 않는다.
+ * 현재 목록의 항목은 그대로 두며, id 가 겹치면 새 id 를 붙인다.
+ */
+export function mergePresetsForRestore(
+  existing: NumberPreset[],
+  incoming: NumberPreset[],
+): { list: NumberPreset[]; added: number } {
+  const list = [...existing];
+  const names = new Set(list.map((p) => p.name));
+  const ids = new Set(list.map((p) => p.id));
+  let added = 0;
+  for (const p of incoming) {
+    if (list.length >= MAX_PRESETS) break;
+    if (names.has(p.name)) continue;
+    const id = ids.has(p.id) ? `${p.id}-r${added}` : p.id;
+    list.push({ ...p, id });
+    names.add(p.name);
+    ids.add(id);
+    added += 1;
+  }
+  return { list, added };
 }
 
 /* ------------------------------------------------------------ localStorage */
@@ -140,6 +173,7 @@ export function loadPresets(): NumberPreset[] {
   }
 }
 
+/** 저장하고 같은 화면의 구독자(프리셋 바 등)에게 바뀌었다고 알린다. */
 export function savePresets(list: NumberPreset[]): void {
   if (typeof window === 'undefined') return;
   try {
@@ -147,4 +181,12 @@ export function savePresets(list: NumberPreset[]): void {
   } catch {
     // 저장소를 쓸 수 없으면 이번 화면에서만 유지된다.
   }
+  window.dispatchEvent(new Event(PRESETS_CHANGED_EVENT));
+}
+
+/** 프리셋이 바뀔 때마다 호출된다. 구독을 끊는 함수를 돌려준다. */
+export function subscribePresets(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  window.addEventListener(PRESETS_CHANGED_EVENT, listener);
+  return () => window.removeEventListener(PRESETS_CHANGED_EVENT, listener);
 }

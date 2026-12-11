@@ -7,6 +7,7 @@ import {
   recent3DrawsExclude,
   removePreset,
   savePresets,
+  subscribePresets,
   top10HotExclude,
   MAX_PRESETS,
   PRESET_NAME_MAX,
@@ -38,7 +39,10 @@ export function PresetBar({ draws, fixed, excluded, onApply, notify }: PresetBar
   const [name, setName] = useState('');
 
   useEffect(() => {
-    setPresets(loadPresets());
+    // 백업 복원 등 다른 곳에서 프리셋이 바뀌면 다시 읽는다.
+    const reload = () => setPresets(loadPresets());
+    reload();
+    return subscribePresets(reload);
   }, []);
 
   function applyExclude(excludedNumbers: number[]) {

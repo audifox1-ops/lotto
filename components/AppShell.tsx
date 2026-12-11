@@ -10,7 +10,8 @@ import { DataManager } from './DataManager';
 import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
 import { QuickStartBanner } from './QuickStartBanner';
-import { UserManual } from './UserManual';
+import { UserManual, type ManualChapterKey } from './UserManual';
+import { IosStorageNotice } from './IosStorageNotice';
 import { FeedbackButton } from './FeedbackButton';
 import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
@@ -93,11 +94,18 @@ export function AppShell() {
   const data = useData();
   const [tab, setTab] = useState<ScreenKey>('reco');
   const [manualOpen, setManualOpen] = useState(false);
+  // 매뉴얼을 열 때마다 key 를 바꿔 다시 마운트하면, 요청한 장(chapter)으로 항상 열린다.
+  const [manualSession, setManualSession] = useState<{ id: number; chapter?: ManualChapterKey }>({ id: 0 });
   const [reopenToken, setReopenToken] = useState(0);
   const [seed, setSeed] = useState<RecommenderSeed | null>(null);
   const plan = getActivePlanStatus();
 
   const closeManual = useCallback(() => setManualOpen(false), []);
+
+  const openManual = useCallback((chapter?: ManualChapterKey) => {
+    setManualSession((s) => ({ id: s.id + 1, chapter }));
+    setManualOpen(true);
+  }, []);
 
   function navigate(screen: ScreenKey) {
     setTab(screen);
@@ -149,7 +157,7 @@ export function AppShell() {
             )}
             <button
               type="button"
-              onClick={() => setManualOpen(true)}
+              onClick={() => openManual()}
               className="inline-flex items-center rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
             >
               사용 가이드
@@ -158,6 +166,7 @@ export function AppShell() {
           </div>
         </div>
       </header>
+      <IosStorageNotice onOpenInstallGuide={() => openManual('faq')} />
 
       {data.status === 'loading' && <p className="py-10 text-center text-slate-500">데이터를 불러오는 중입니다…</p>}
 
@@ -194,7 +203,7 @@ export function AppShell() {
               <Button onClick={data.dismissAutoSyncNotice}>닫기</Button>
             </div>
           )}
-          <QuickStartBanner onOpenManual={() => setManualOpen(true)} reopenToken={reopenToken} />
+          <QuickStartBanner onOpenManual={() => openManual()} reopenToken={reopenToken} />
 
           <nav className="hidden gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card md:flex" role="tablist" aria-label="주요 화면">
             {TABS.map((t) => (
@@ -262,7 +271,14 @@ export function AppShell() {
         </nav>
       )}
 
-      <UserManual open={manualOpen} onClose={closeManual} onNavigate={navigate} onReopenQuickStart={reopenQuickStart} />
+      <UserManual
+        key={manualSession.id}
+        open={manualOpen}
+        onClose={closeManual}
+        onNavigate={navigate}
+        onReopenQuickStart={reopenQuickStart}
+        initialChapter={manualSession.chapter}
+      />
     </div>
   );
 }

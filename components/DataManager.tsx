@@ -7,6 +7,8 @@ import { RANK_LABEL } from '@/lib/lotto/constants';
 import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser';
 import { naverResultToDraw, parseNaverLottoText } from '@/lib/lotto/naverPasteParser';
 import { buildBackupJson, parseBackupJson } from '@/lib/backup';
+import { loadPresets } from '@/lib/lotto/presets';
+import { readMonthlyBudget } from '@/lib/lotto/ledger';
 import { fetchNewDraws } from '@/lib/sync';
 import type { Draw } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
@@ -239,6 +241,9 @@ function BackupCard() {
   function onDownload() {
     if (!learningSettings) return;
     const now = new Date();
+    const presets = loadPresets();
+    // 예산을 한 번도 저장하지 않았으면(undefined) 필드를 빼서, 복원 시 기기의 기본값을 건드리지 않는다.
+    const budget = readMonthlyBudget();
     const json = buildBackupJson(
       {
         draws,
@@ -246,13 +251,15 @@ function BackupCard() {
         feedback_logs: feedbackLogs,
         saved_picks: picks,
         learning_settings: learningSettings,
+        number_presets: presets,
+        monthly_budget: budget,
       },
       now.toISOString(),
     );
     downloadBlob(new Blob([json], { type: 'application/json' }), `lotto-backup-${now.toISOString().slice(0, 10)}.json`);
     setError(null);
     setMsg(
-      `백업 파일을 만들었습니다. 회차 ${draws.length}개, 구매 내역 ${tickets.length}개, 보관함 ${picks.length}개를 담았습니다.`,
+      `백업 파일을 만들었습니다. 회차 ${draws.length}개, 구매 내역 ${tickets.length}개, 보관함 ${picks.length}개, 번호 프리셋 ${presets.length}개를 담았습니다.`,
     );
   }
 
@@ -267,7 +274,9 @@ function BackupCard() {
         return;
       }
       const b = parsed.value;
-      const summary = `회차 ${b.draws.length}개, 구매 내역 ${b.purchase_tickets.length}개, 보관함 ${b.saved_picks.length}개, 복기 기록 ${b.feedback_logs.length}개`;
+      const presetPart = b.number_presets !== undefined ? `, 번호 프리셋 ${b.number_presets.length}개` : '';
+      const budgetPart = b.monthly_budget !== undefined ? ', 월간 예산 상한' : '';
+      const summary = `회차 ${b.draws.length}개, 구매 내역 ${b.purchase_tickets.length}개, 보관함 ${b.saved_picks.length}개, 복기 기록 ${b.feedback_logs.length}개${presetPart}${budgetPart}`;
       if (
         !window.confirm(
           `${summary}을(를) 현재 데이터에 병합할까요?\n같은 회차 번호는 백업 값으로 바뀌고, 이미 있는 구매·보관 항목은 한 번만 남습니다.`,
@@ -276,8 +285,12 @@ function BackupCard() {
         return;
       }
       const r = await restoreBackup(b);
+      const presetResult = b.number_presets !== undefined ? ` 번호 프리셋 ${r.presetsAdded}개 추가.` : '';
+      const budgetResult = r.monthlyBudgetRestored
+        ? ' 월간 예산 상한을 백업 값으로 바꿨습니다.'
+        : ' 백업에 예산 정보가 없어 현재 예산 설정은 그대로 둡니다.';
       setMsg(
-        `복원 완료: 회차 ${r.draws}개 반영, 구매 내역 ${r.tickets}개 추가 (중복 ${r.skippedTickets}개 제외), 보관함 ${r.picks}개 추가 (중복 ${r.skippedPicks}개 제외).`,
+        `복원 완료: 회차 ${r.draws}개 반영, 구매 내역 ${r.tickets}개 추가 (중복 ${r.skippedTickets}개 제외), 보관함 ${r.picks}개 추가 (중복 ${r.skippedPicks}개 제외).${presetResult}${budgetResult}`,
       );
     } catch (e) {
       setError(errorMessage(e));
@@ -290,7 +303,7 @@ function BackupCard() {
     <Card title="내 전체 데이터 백업 · 복원 (JSON)">
       <div className="space-y-3">
         <p className="text-sm text-slate-600">
-          회차 데이터, 구매 내역, 복기 기록, 보관함, 학습 설정을 한 파일로 저장합니다. 브라우저 캐시를 지우거나 다른 기기로 옮길 때 이 파일로 되살릴 수 있습니다.
+          회차 데이터, 구매 내역, 복기 기록, 보관함, 학습 설정, 번호 프리셋, 월간 예산 상한을 한 파일로 저장합니다. 브라우저 캐시를 지우거나 다른 기기로 옮길 때 이 파일로 되살릴 수 있습니다.
           복원하면 기존 데이터에 병합하며, 같은 항목은 두 번 저장되지 않습니다.
         </p>
         <div className="flex flex-wrap items-center gap-2">

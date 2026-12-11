@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { TICKET_SOURCE_LABEL } from '@/lib/lotto/feedback';
-import { parseLottoQr, type ParsedReceipt } from '@/lib/lotto/qr';
+import { createScanGate, parseLottoQr, type ParsedReceipt, type ScanGate } from '@/lib/lotto/qr';
 import { errorMessage } from './DataProvider';
 import { Ball, Badge, Button, ErrorText } from './ui';
 
@@ -20,6 +20,7 @@ const GAME_SOURCE_LABEL = { auto: '자동', manual: '수동', semi_auto: '반자
 
 const MAX_CAMERA_WIDTH = 720;
 const MAX_IMAGE_SIDE = 1600;
+const VIBRATE_MS = 50;
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -50,15 +51,29 @@ async function decodeImageFile(file: File): Promise<string | null> {
   }
 }
 
-/** 카메라 프레임을 jsQR 로 계속 인식한다. 인식되면 onDetected 를 한 번 호출하고 스트림을 즉시 끈다. */
-function CameraScanner({ onDetected, onCameraError }: { onDetected: (raw: string) => void; onCameraError: (msg: string) => void }) {
+/**
+ * 카메라 프레임을 jsQR 로 계속 인식한다.
+ * - 단일 모드: 인식되면 onDetected 를 한 번 호출하고 스트림을 즉시 끈다.
+ * - 연속 모드: 스트림을 끄지 않고 인식될 때마다 onDetected 를 호출한다. 중복 차단은 호출하는 쪽이 맡는다.
+ */
+function CameraScanner({
+  continuous,
+  onDetected,
+  onCameraError,
+}: {
+  continuous: boolean;
+  onDetected: (raw: string) => void;
+  onCameraError: (msg: string) => void;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // 콜백은 ref 로 보관해, 부모가 다시 그려도 카메라가 재시작되지 않게 한다.
+  // 콜백과 모드는 ref 로 보관해, 부모가 다시 그려도 카메라가 재시작되지 않게 한다.
   const onDetectedRef = useRef(onDetected);
   onDetectedRef.current = onDetected;
   const onCameraErrorRef = useRef(onCameraError);
   onCameraErrorRef.current = onCameraError;
+  const continuousRef = useRef(continuous);
+  continuousRef.current = continuous;
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -86,9 +101,12 @@ function CameraScanner({ onDetected, onCameraError }: { onDetected: (raw: string
           const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const code = jsQR(data.data, data.width, data.height, { inversionAttempts: 'dontInvert' });
           if (code?.data) {
-            stopAll();
+            if (!continuousRef.current) {
+              stopAll();
+              onDetectedRef.current(code.data);
+              return;
+            }
             onDetectedRef.current(code.data);
-            return;
           }
         }
       }
@@ -128,16 +146,28 @@ function CameraScanner({ onDetected, onCameraError }: { onDetected: (raw: string
         <div className="pointer-events-none absolute inset-8 rounded-xl border-2 border-dashed border-amber-300/80" />
       </div>
       <canvas ref={canvasRef} className="hidden" />
-      <p className="text-xs text-slate-500">영수증의 QR 코드를 점선 안에 맞춰 주세요. 인식되면 자동으로 카메라가 꺼집니다.</p>
+      <p className="text-xs text-slate-500">
+        {continuous
+          ? '여러 영수증의 QR 코드를 차례로 점선 안에 비춰 주세요. 같은 영수증은 한 번만 저장됩니다.'
+          : '영수증의 QR 코드를 점선 안에 맞춰 주세요. 인식되면 자동으로 카메라가 꺼집니다.'}
+      </p>
     </div>
   );
+}
+
+/** 연속 스캔에서 영수증 한 장을 저장한 결과. added 는 실제로 새로 등록된 게임 수다. */
+export interface ReceiptConfirmResult {
+  added: number;
 }
 
 export interface QrScannerModalProps {
   open: boolean;
   onClose: () => void;
-  /** 확인 후 저장. 실패하면 예외를 던지고 모달은 열린 상태로 남는다. */
-  onConfirm: (receipt: ParsedReceipt) => Promise<void>;
+  /**
+   * 영수증 한 장을 저장한다. 실패하면 예외를 던지고 모달은 열린 상태로 남는다.
+   * added 는 새로 등록된 게임 수이며, 전부 이미 등록된 영수증이면 0이다.
+   */
+  onConfirm: (receipt: ParsedReceipt) => Promise<ReceiptConfirmResult>;
 }
 
 export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps) {
@@ -147,6 +177,13 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   const [busy, setBusy] = useState(false);
   const [scanKey, setScanKey] = useState(0);
   const [pasteText, setPasteText] = useState('');
+  const [continuous, setContinuous] = useState(true);
+  const [savedCount, setSavedCount] = useState(0);
+  const [lastMessage, setLastMessage] = useState<string | null>(null);
+  // 연속 스캔 세션 상태. 렌더와 무관하게 바로 읽고 써야 하므로 ref 로 둔다.
+  const gateRef = useRef<ScanGate>(createScanGate());
+  const savingRef = useRef(false);
+  const countRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
@@ -154,12 +191,18 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
       setError(null);
       setPasteText('');
       setScanKey(0);
+      return;
     }
+    // 새로 열 때마다 연속 스캔 세션을 새로 시작한다 (중복 기록과 누적 수 초기화).
+    gateRef.current = createScanGate();
+    countRef.current = 0;
+    setSavedCount(0);
+    setLastMessage(null);
   }, [open]);
 
   if (!open) return null;
 
-  /** QR 원문을 해석한다. 성공하면 미리보기, 실패하면 오류를 보여주고 입력 단계에 머문다. */
+  /** QR 원문을 해석해 미리보기를 연다 (단일 모드·붙여넣기·사진). 실패하면 오류를 보여주고 입력 단계에 머문다. */
   function handleRaw(raw: string) {
     const result = parseLottoQr(raw);
     if (result.ok) {
@@ -169,6 +212,43 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
       setError(result.error);
       // 카메라는 다시 스캔할 수 있도록 재시작한다.
       setScanKey((k) => k + 1);
+    }
+  }
+
+  /** 연속 모드에서 카메라 인식 결과를 처리한다. 모달은 닫지 않고, 같은 영수증은 한 번만 저장한다. */
+  async function saveContinuous(raw: string) {
+    if (savingRef.current) return;
+    if (!gateRef.current.accept(raw, Date.now())) return;
+    const parsed = parseLottoQr(raw);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    savingRef.current = true;
+    setError(null);
+    navigator.vibrate?.(VIBRATE_MS);
+    try {
+      const result = await onConfirm(parsed.receipt);
+      gateRef.current.markDone(raw);
+      if (result.added > 0) {
+        countRef.current += 1;
+        setSavedCount(countRef.current);
+        setLastMessage(`${parsed.receipt.round}회 영수증 추가됨 (누적 ${countRef.current}장)`);
+      } else {
+        setLastMessage(`${parsed.receipt.round}회: 이미 등록된 게임이라 추가하지 않았습니다.`);
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      savingRef.current = false;
+    }
+  }
+
+  function handleCameraRaw(raw: string) {
+    if (continuous) {
+      void saveContinuous(raw);
+    } else {
+      handleRaw(raw);
     }
   }
 
@@ -269,11 +349,40 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
             </div>
 
             {tab === 'camera' && (
-              <CameraScanner
-                key={scanKey}
-                onDetected={handleRaw}
-                onCameraError={(msg) => setError(msg)}
-              />
+              <div className="space-y-3">
+                <CameraScanner
+                  key={scanKey}
+                  continuous={continuous}
+                  onDetected={handleCameraRaw}
+                  onCameraError={(msg) => setError(msg)}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={continuous}
+                    onClick={() => setContinuous((v) => !v)}
+                    className={`min-h-[44px] touch-manipulation rounded-lg border px-3 py-2 text-sm font-semibold ${
+                      continuous ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    연속 스캔 모드 {continuous ? 'ON' : 'OFF'}
+                  </button>
+                  <span className="text-xs text-slate-500">
+                    {continuous ? '인식된 영수증을 바로 저장하고 카메라를 계속 켜 둡니다.' : '인식되면 확인 화면을 띄운 뒤 저장합니다.'}
+                  </span>
+                </div>
+                {continuous && lastMessage && (
+                  <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
+                    {lastMessage}
+                  </p>
+                )}
+                {continuous && (
+                  <Button variant="primary" onClick={onClose}>
+                    스캔 완료 · {savedCount}장 확인하기
+                  </Button>
+                )}
+              </div>
             )}
 
             {tab === 'upload' && (

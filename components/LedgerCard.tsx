@@ -7,8 +7,10 @@ import {
   DEFAULT_MONTHLY_BUDGET_KRW,
   evaluateMonthlyBudget,
   MONTHLY_BUDGET_MIN_KRW,
-  MONTHLY_BUDGET_STORAGE_KEY,
-  parseStoredBudget,
+  normalizeMonthlyBudget,
+  readMonthlyBudget,
+  saveMonthlyBudget,
+  subscribeMonthlyBudget,
 } from '@/lib/lotto/ledger';
 import { Button, Card, Stat } from './ui';
 import { useData } from './DataProvider';
@@ -26,26 +28,30 @@ export function LedgerCard() {
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    const stored = parseStoredBudget(window.localStorage.getItem(MONTHLY_BUDGET_STORAGE_KEY));
-    if (stored === undefined) return;
-    setLimit(stored);
-    setDraft(stored === null ? '' : String(stored));
+    // 저장된 예산이 바뀌면(백업 복원 포함) 다시 읽어 화면에 바로 반영한다.
+    const reload = () => {
+      const stored = readMonthlyBudget();
+      if (stored === undefined) return;
+      setLimit(stored);
+      setDraft(stored === null ? '' : String(stored));
+    };
+    reload();
+    return subscribeMonthlyBudget(reload);
   }, []);
 
   function saveLimit() {
     const value = Math.round(Number(draft.replace(/[,\s]/g, '')));
-    if (!Number.isFinite(value) || value < MONTHLY_BUDGET_MIN_KRW) {
+    const checked = normalizeMonthlyBudget(value);
+    if (checked === undefined || checked === null) {
       setMessage(`월간 상한은 ${won(MONTHLY_BUDGET_MIN_KRW)} 이상으로 입력해 주세요.`);
       return;
     }
-    window.localStorage.setItem(MONTHLY_BUDGET_STORAGE_KEY, JSON.stringify({ limit: value }));
-    setLimit(value);
-    setMessage(`월간 상한을 ${won(value)}으로 저장했습니다.`);
+    saveMonthlyBudget(checked);
+    setMessage(`월간 상한을 ${won(checked)}으로 저장했습니다.`);
   }
 
   function clearLimit() {
-    window.localStorage.setItem(MONTHLY_BUDGET_STORAGE_KEY, JSON.stringify({ limit: null }));
-    setLimit(null);
+    saveMonthlyBudget(null);
     setDraft('');
     setMessage('월간 상한을 해제했습니다. 경고 없이 구매 기록만 보여 드립니다.');
   }

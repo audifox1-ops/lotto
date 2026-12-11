@@ -1,5 +1,7 @@
 import { makeDraw, validateManualDraw } from './lotto/parser';
-import type { Draw, FeedbackLog, LearningSettings, PurchaseTicket, SavedPick } from './lotto/types';
+import type { Draw, FeedbackLog, LearningSettings, PlayType, PurchaseTicket, SavedPick } from './lotto/types';
+import { MAX_PRESETS, validatePresetInput, type NumberPreset } from './lotto/presets';
+import { MONTHLY_BUDGET_MIN_KRW, normalizeMonthlyBudget } from './lotto/ledger';
 
 /**
  * 베타 테스터용 전체 데이터 백업(JSON) 형식과 검증.
@@ -20,6 +22,10 @@ export interface BackupData {
   feedback_logs: FeedbackLog[];
   saved_picks: SavedPick[];
   learning_settings: LearningSettings;
+  /** 스마트 프리셋 (사용자 커스텀 번호 프리셋). 구버전 파일에는 없으므로 undefined 일 수 있다. */
+  number_presets?: NumberPreset[];
+  /** 월간 예산 상한(원). null 은 상한 해제. 구버전 파일에는 없으므로 undefined 일 수 있다. */
+  monthly_budget?: number | null;
 }
 
 export type BackupParseResult = { ok: true; value: BackupData } | { ok: false; error: string };
@@ -117,7 +123,19 @@ function parseTicket(raw: unknown, i: number): PurchaseTicket {
     cost: raw.cost,
     memo: typeof raw.memo === 'string' ? raw.memo : '',
     createdAt: raw.createdAt,
+    ...parsePlayTypes(where, raw.playTypes, games.length),
   };
+}
+
+const PLAY_TYPES: PlayType[] = ['auto', 'manual', 'semi'];
+
+/** 게임별 구매 방식. 필드가 없으면 빈 객체(필드 자체가 없음)를 돌려주고, 있으면 게임 수와 값을 검사한다. */
+function parsePlayTypes(where: string, v: unknown, gameCount: number): { playTypes?: PlayType[] } {
+  if (v === undefined || v === null) return {};
+  if (!Array.isArray(v) || v.length !== gameCount || !v.every((x) => PLAY_TYPES.includes(x as PlayType))) {
+    invalid(where, '게임별 구매 방식(자동·수동·반자동) 형식이 올바르지 않습니다');
+  }
+  return { playTypes: [...(v as PlayType[])] };
 }
 
 function parsePick(raw: unknown, i: number): SavedPick {
@@ -171,6 +189,39 @@ function parseLearning(raw: unknown): LearningSettings {
   return { learningStrength: Math.min(1, Math.max(0, strength)), resetAfterRound: reset };
 }
 
+/** 백업의 번호 프리셋 목록. 한 항목이라도 잘못되면 파일 전체를 거부한다. */
+function parseNumberPresets(v: unknown): NumberPreset[] {
+  if (!Array.isArray(v)) invalid('번호 프리셋', '목록 형식이 아닙니다');
+  if (v.length > MAX_PRESETS) invalid('번호 프리셋', `최대 ${MAX_PRESETS}개까지 저장할 수 있습니다`);
+  const names = new Set<string>();
+  return v.map((raw, i) => {
+    const where = `번호 프리셋 ${i + 1}번째 항목`;
+    if (!isObj(raw)) invalid(where, '형식이 올바르지 않습니다');
+    if (typeof raw.id !== 'string' || typeof raw.name !== 'string' || typeof raw.createdAt !== 'string') {
+      invalid(where, 'id·이름·저장 시각이 필요합니다');
+    }
+    if (!Array.isArray(raw.fixed) || !Array.isArray(raw.excluded)) invalid(where, '고정수·제외수 목록이 필요합니다');
+    const name = raw.name.trim();
+    const fixed = [...(raw.fixed as number[])].sort((a, b) => a - b);
+    const excluded = [...(raw.excluded as number[])].sort((a, b) => a - b);
+    const problem = validatePresetInput({ name, fixed, excluded });
+    if (problem) invalid(where, problem);
+    if (names.has(name)) invalid(where, '같은 이름의 프리셋이 두 번 들어 있습니다');
+    names.add(name);
+    return { id: raw.id, name, fixed, excluded, createdAt: raw.createdAt };
+  });
+}
+
+/** 백업의 월간 예산 상한. 없으면 undefined, null(해제)이나 최소 금액 이상의 숫자만 통과한다. */
+function parseMonthlyBudgetField(v: unknown): number | null | undefined {
+  if (v === undefined) return undefined;
+  const normalized = normalizeMonthlyBudget(v);
+  if (normalized === undefined) {
+    invalid('월간 예산 상한', `${MONTHLY_BUDGET_MIN_KRW.toLocaleString('ko-KR')}원 이상의 숫자 또는 null 이어야 합니다`);
+  }
+  return normalized;
+}
+
 /** 현재 데이터를 백업 JSON 문자열로 만든다. */
 export function buildBackupJson(data: BackupData, exportedAt: string): string {
   return JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt, data });
@@ -198,6 +249,9 @@ export function parseBackupJson(text: string): BackupParseResult {
       feedback_logs: arrayField(data, 'feedback_logs').map(parseFeedbackLog),
       saved_picks: arrayField(data, 'saved_picks').map(parsePick),
       learning_settings: parseLearning(data.learning_settings),
+      // 구버전 파일에는 이 두 항목이 없다. 없으면 필드 자체를 만들지 않아 현재 설정을 건드리지 않는다.
+      ...(data.number_presets !== undefined ? { number_presets: parseNumberPresets(data.number_presets) } : {}),
+      ...(data.monthly_budget !== undefined ? { monthly_budget: parseMonthlyBudgetField(data.monthly_budget) } : {}),
     };
     return { ok: true, value };
   } catch (e) {

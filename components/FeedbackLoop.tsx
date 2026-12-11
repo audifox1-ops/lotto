@@ -18,9 +18,10 @@ import {
   TICKET_SOURCE_LABEL,
   TICKET_SOURCES,
 } from '@/lib/lotto/feedback';
-import type { Draw, FailureTag, FeedbackLog, GameSource, PurchaseTicket, TicketSource } from '@/lib/lotto/types';
+import type { Draw, FailureTag, FeedbackLog, PurchaseTicket, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
 import { QrScannerModal } from './QrScannerModal';
+import { PLAY_TYPE_LABEL, playTypeOfGame } from '@/lib/lotto/qr';
 import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
 import { LedgerCard } from './LedgerCard';
 import { WeeklyResultCard } from './WeeklyResultCard';
@@ -28,7 +29,6 @@ import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-14 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm';
-const GAME_SOURCE_NAME: Record<GameSource, string> = { auto: '자동', manual: '수동', semi_auto: '반자동' };
 const EMPTY_ROW = (): string[] => ['', '', '', '', '', ''];
 
 const DEVIATION_LABELS: { key: 'sumDelta' | 'oddDelta' | 'highDelta' | 'acDelta' | 'consecDelta' | 'coldDelta'; label: string; unit: string }[] = [
@@ -365,7 +365,7 @@ function TicketList() {
                 <div key={i} className="flex flex-wrap items-center gap-2">
                   <span className="w-5 font-mono text-sm font-bold text-slate-700">{SLOT_LABELS[i % SLOT_LABELS.length]}</span>
                   <BallRow numbers={g} size="sm" />
-                  {t.gameSources?.[i] && <Badge tone="slate">{GAME_SOURCE_NAME[t.gameSources[i]]}</Badge>}
+                  {playTypeOfGame(t, i) && <Badge tone="slate">{PLAY_TYPE_LABEL[playTypeOfGame(t, i)!]}</Badge>}
                   {result && <span className="text-xs text-slate-600">{RANK_LABEL[result.ranks[i]]}</span>}
                 </div>
               ))}
@@ -838,6 +838,7 @@ export function FeedbackLoop() {
                 source: receipt.source,
                 games: receipt.games,
                 gameSources: receipt.gameSources,
+                playTypes: receipt.playTypes,
                 cost: receipt.games.length * COST_PER_GAME,
                 memo: 'QR 영수증 입력',
               });
@@ -848,6 +849,7 @@ export function FeedbackLoop() {
                   `${receipt.round}회에 ${result.added}게임을 등록했습니다.${result.skipped > 0 ? ` 중복 ${result.skipped}게임은 제외했습니다.` : ''}`,
                 );
               }
+              return { added: result.added };
             }}
           />
           <PurchaseForm />

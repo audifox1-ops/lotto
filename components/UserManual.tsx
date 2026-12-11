@@ -16,7 +16,8 @@ import {
 import { downloadSaturdayReminderIcs } from '@/lib/lotto/calendar';
 import { Badge, Button } from './ui';
 
-type ChapterKey = 'start' | 'screens' | 'glossary' | 'faq';
+export type ManualChapterKey = 'start' | 'screens' | 'glossary' | 'faq';
+type ChapterKey = ManualChapterKey;
 
 const CHAPTERS: { key: ChapterKey; label: string }[] = [
   { key: 'start', label: '1. 3분 따라하기' },
@@ -32,14 +33,16 @@ interface UserManualProps {
   onNavigate: (screen: ScreenKey) => void;
   /** "퀵스타트 카드 다시 보기" 버튼 */
   onReopenQuickStart: () => void;
+  /** 처음 열 때 보여 줄 장. 생략하면 1장(3분 따라하기)부터 연다. */
+  initialChapter?: ManualChapterKey;
 }
 
 /**
  * 헤더의 [사용 가이드] 버튼으로 여는 슬라이드 오버 매뉴얼.
  * 뒤의 화면은 그대로 유지되므로 입력 중인 내용이 사라지지 않는다.
  */
-export function UserManual({ open, onClose, onNavigate, onReopenQuickStart }: UserManualProps) {
-  const [chapter, setChapter] = useState<ChapterKey>('start');
+export function UserManual({ open, onClose, onNavigate, onReopenQuickStart, initialChapter }: UserManualProps) {
+  const [chapter, setChapter] = useState<ChapterKey>(initialChapter ?? 'start');
   const [query, setQuery] = useState('');
   const results = useMemo(() => searchGlossary(query), [query]);
 
