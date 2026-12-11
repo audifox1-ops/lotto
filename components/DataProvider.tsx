@@ -12,7 +12,7 @@ import {
   type TicketBatchResult,
   type TicketInput,
 } from '@/lib/lotto/feedback';
-import { mergeDraws } from '@/lib/lotto/parser';
+import { hasWinTypeBreakdown, mergeDraws, winTypeHealTargets } from '@/lib/lotto/parser';
 import { loadPresets, mergePresetsForRestore, savePresets } from '@/lib/lotto/presets';
 import { saveMonthlyBudget } from '@/lib/lotto/ledger';
 import type {
@@ -31,6 +31,8 @@ import { selectNewPicks, selectNewTickets, type BackupData } from '@/lib/backup'
 import { fetchNewDraws } from '@/lib/sync';
 
 const SNAPSHOT_KEY = 'lotto.v2.snapshotLatest';
+/** 최신 회차의 자동·수동 집계를 백그라운드로 한 번 확인했는지 (브라우저 세션당 1회) */
+const LATEST_WIN_TYPE_SESSION_KEY = 'lotto.v2.latestWinTypeTried';
 
 export interface DataContextValue {
   status: 'loading' | 'ready' | 'error';
@@ -50,6 +52,8 @@ export interface DataContextValue {
   /** 앱을 열었을 때 자동으로 반영된 신규 회차 알림. 없으면 null. */
   autoSyncNotice: { round: number; added: number } | null;
   dismissAutoSyncNotice: () => void;
+  /** 최신 회차의 자동·수동 집계를 백그라운드에서 조회하는 중인지 */
+  isEnrichingLatestWinType: boolean;
   /** 백업 파일 내용을 현재 데이터에 병합한다. */
   restoreBackup: (backup: BackupData) => Promise<BackupRestoreResult>;
   reload: () => void;
@@ -110,7 +114,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [learningSettings, setLearningSettings] = useState<LearningSettings | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [autoSyncNotice, setAutoSyncNotice] = useState<{ round: number; added: number } | null>(null);
+  const [isEnrichingLatestWinType, setIsEnrichingLatestWinType] = useState(false);
   const autoSyncStartedRef = useRef(false);
+  const latestWinTypeStartedRef = useRef(false);
   const storeRef = useRef<LottoStore | null>(null);
   const drawsRef = useRef<Draw[]>([]);
 
@@ -152,6 +158,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setStore(st);
       const [initial, overrides] = await Promise.all([loadInitialDataset(), st.loadDrawOverrides()]);
       const merged = mergeDraws(initial.draws, overrides);
+      // 저장된 구버전 회차(배출 방식 없음)를 기본 데이터 값으로 채워 저장소에도 다시 쓴다. 실패해도 화면은 연다.
+      const healed = winTypeHealTargets(overrides, merged);
+      if (healed.length > 0) {
+        try {
+          await st.upsertDraws(healed);
+        } catch {
+          // 다음 로드에서 다시 시도한다.
+        }
+      }
       setReport(initial.report);
       commitDraws(merged);
 
@@ -218,6 +233,42 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
     })();
   }, [status, applyDraws]);
+
+  /** 이미 있는 회차에 배출 방식만 채운다. 새 회차 알림·복기 재계산은 하지 않는다. */
+  const applyWinTypes = useCallback(
+    async (incoming: Draw[]) => {
+      const st = storeRef.current;
+      if (!st || incoming.length === 0) return;
+      await st.upsertDraws(incoming);
+      commitDraws(mergeDraws(drawsRef.current, incoming));
+    },
+    [commitDraws],
+  );
+
+  // 최신 회차에 자동·수동 집계가 없으면(동행복권 반영 전이거나 구버전 데이터) 세션당 1회 백그라운드로 조회한다.
+  useEffect(() => {
+    if (status !== 'ready' || latestWinTypeStartedRef.current) return;
+    const latest = drawsRef.current[drawsRef.current.length - 1];
+    if (!latest || hasWinTypeBreakdown(latest)) return;
+    if (window.sessionStorage.getItem(LATEST_WIN_TYPE_SESSION_KEY) === '1') return;
+    latestWinTypeStartedRef.current = true;
+    window.sessionStorage.setItem(LATEST_WIN_TYPE_SESSION_KEY, '1');
+    setIsEnrichingLatestWinType(true);
+    void (async () => {
+      try {
+        // after = 최신 회차 - 1 로 요청하면 최신 회차(와 그 뒤 추첨분)를 함께 받는다.
+        const res = await fetchNewDraws(latest.round - 1);
+        const known = new Set(drawsRef.current.map((d) => d.round));
+        const newer = res.draws.filter((d) => !known.has(d.round));
+        if (newer.length > 0) await applyDraws(res.draws);
+        else await applyWinTypes(res.draws);
+      } catch {
+        // 점검이나 네트워크 오류는 조용히 넘긴다. 같은 세션에서는 다시 시도하지 않는다.
+      } finally {
+        setIsEnrichingLatestWinType(false);
+      }
+    })();
+  }, [status, applyDraws, applyWinTypes]);
 
   const addTicket = useCallback(
     async (input: TicketInput): Promise<TicketAddResult> => {
@@ -414,8 +465,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       autoSyncNotice,
       dismissAutoSyncNotice,
       restoreBackup,
+      isEnrichingLatestWinType,
     };
   }, [
+    isEnrichingLatestWinType,
     status,
     error,
     draws,

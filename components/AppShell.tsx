@@ -229,7 +229,7 @@ export function AppShell() {
 
       {intro === 'hide' && data.status === 'ready' && (
         <div className="space-y-4">
-          <LatestDrawHero draws={data.draws} countdownLabel={countdownLabel} onOpenData={() => setTab('data')} />
+          <LatestDrawHero draws={data.draws} countdownLabel={countdownLabel} winTypeChecking={data.isEnrichingLatestWinType} />
           <SharedBanner
             onDiagnose={() => {
               setTab('dash');

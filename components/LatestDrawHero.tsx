@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import type { Draw } from '@/lib/lotto/types';
 import { buildLatestDrawSummary, formatKrwShort, WIN_TYPE_LABEL, type WinTypeKey } from '@/lib/lotto/latestDrawSummary';
 import { ballGradient, ballPalette } from '@/lib/lotto/intro';
-import { Button } from './ui';
 
 /** 비율 막대 색: 자동(딥 블루) · 수동(앰버) · 반자동(에메랄드) */
 const SEGMENT_CLASS: Record<WinTypeKey, string> = {
@@ -43,12 +42,12 @@ interface LatestDrawHeroProps {
   draws: Draw[];
   /** 판매 마감 카운트다운 문구 (AppShell 에서 주기적으로 갱신해 넘긴다) */
   countdownLabel: string | null;
-  /** 자동·수동 집계가 없을 때 데이터 탭으로 이동 */
-  onOpenData: () => void;
+  /** 최신 회차의 자동·수동 집계를 백그라운드에서 조회하는 중이면 true */
+  winTypeChecking: boolean;
 }
 
 /** 입장 직후 메인 상단의 최신 회차 당첨 요약 카드. */
-export function LatestDrawHero({ draws, countdownLabel, onOpenData }: LatestDrawHeroProps) {
+export function LatestDrawHero({ draws, countdownLabel, winTypeChecking }: LatestDrawHeroProps) {
   const summary = useMemo(() => buildLatestDrawSummary(draws), [draws]);
   if (!summary) return null;
 
@@ -122,20 +121,20 @@ export function LatestDrawHero({ draws, countdownLabel, onOpenData }: LatestDraw
               {summary.winTypes.map((t) => `${t.label} ${t.count.toLocaleString('ko-KR')}명 (${t.percent.toFixed(1)}%)`).join(' · ')}
             </p>
           </>
+        ) : winTypeChecking ? (
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3" role="status" aria-live="polite">
+            <div className="h-3 w-full animate-pulse rounded-full bg-slate-200" />
+            <p className="text-xs font-semibold text-slate-600">자동·수동 집계 확인 중...</p>
+          </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
-            <p className="text-xs text-slate-600">
-              자동·수동 세부 비율 미집계
-              {summary.historicalAverage && (
-                <span className="ml-1 font-semibold text-slate-700">
-                  · 역대 평균 {WIN_TYPE_LABEL.auto} {summary.historicalAverage.autoPercent.toFixed(1)}% · {WIN_TYPE_LABEL.manual}{' '}
-                  {summary.historicalAverage.manualPercent.toFixed(1)}% ({summary.historicalAverage.rounds}회 집계)
-                </span>
-              )}
-            </p>
-            <Button onClick={onOpenData} className="min-h-[36px] px-2 py-1 text-xs">
-              데이터 탭에서 동기화
-            </Button>
+          <div className="space-y-1 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
+            <p className="text-xs font-semibold text-slate-700">동행복권 자동·수동 집계 반영 대기 중</p>
+            {summary.historicalAverage && (
+              <p className="text-xs text-slate-600">
+                역대 평균 {WIN_TYPE_LABEL.auto} {summary.historicalAverage.autoPercent.toFixed(1)}% · {WIN_TYPE_LABEL.manual}{' '}
+                {summary.historicalAverage.manualPercent.toFixed(1)}% ({summary.historicalAverage.rounds}회 집계)
+              </p>
+            )}
           </div>
         )}
       </div>

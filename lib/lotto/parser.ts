@@ -311,8 +311,38 @@ export async function parseLottoFile(
 export function mergeDraws(base: Draw[], overrides: Draw[]): Draw[] {
   const map = new Map<number, Draw>();
   for (const draw of base) map.set(draw.round, draw);
-  for (const draw of overrides) map.set(draw.round, draw);
+  for (const draw of overrides) map.set(draw.round, keepKnownWinTypes(map.get(draw.round), draw));
   return [...map.values()].sort((a, b) => a.round - b.round);
+}
+
+/**
+ * 덮어쓰는 회차에 배출 방식 값이 없으면(구버전 캐시처럼 미수집) 기존 값을 살린다.
+ * 나머지 필드는 덮어쓴 값을 그대로 쓴다.
+ */
+function keepKnownWinTypes(prev: Draw | undefined, next: Draw): Draw {
+  if (!prev) return next;
+  const out: Draw = { ...next };
+  for (const key of WIN_TYPE_COLUMNS) {
+    if (typeof next[key] !== 'number' && typeof prev[key] === 'number') out[key] = prev[key];
+  }
+  return out;
+}
+
+/** 자동·수동 집계가 모두 숫자로 있으면 true (반자동은 없을 수 있다) */
+export function hasWinTypeBreakdown(d: Pick<Draw, 'autoWinners' | 'manualWinners'> | undefined): boolean {
+  return !!d && typeof d.autoWinners === 'number' && typeof d.manualWinners === 'number';
+}
+
+/**
+ * 저장된 회차(overrides)에 배출 방식이 빠져 있는데 병합 결과(merged)에는 값이 있는 회차.
+ * 이 회차만 저장소에 다시 써서 구버전 캐시를 고친다.
+ */
+export function winTypeHealTargets(overrides: Draw[], merged: Draw[]): Draw[] {
+  const byRound = new Map(overrides.map((d) => [d.round, d]));
+  return merged.filter((m) => {
+    const o = byRound.get(m.round);
+    return o !== undefined && WIN_TYPE_COLUMNS.some((k) => o[k] !== m[k]);
+  });
 }
 
 /** 직접 입력한 회차의 유효성 검사. 오류 메시지 목록을 반환한다 (빈 배열이면 통과). */

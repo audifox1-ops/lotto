@@ -477,7 +477,8 @@ export function createStore(env: { url?: string; key?: string }, kv: KeyValueSto
 
 /** public/data/lotto_initial.tsv (CP949 탭 구분) 를 읽어 기본 데이터셋을 만든다. */
 export async function loadInitialDataset(): Promise<{ draws: Draw[]; report: DataReport }> {
-  const res = await fetch(INITIAL_DATA_URL, { cache: 'force-cache' });
+  // force-cache 는 예전 파일을 영영 돌려줘 구버전 TSV(배출 방식 열 없음)가 남는다. no-cache 는 매번 ETag 로 확인한다.
+  const res = await fetch(INITIAL_DATA_URL, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`기본 데이터를 불러오지 못했습니다 (HTTP ${res.status})`);
   const text = decodeBytes(new Uint8Array(await res.arrayBuffer()));
   return parseDelimitedText(text, 'lotto_initial.tsv');
