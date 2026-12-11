@@ -5,6 +5,8 @@ import { drawsToCsv, drawsToXlsxBlob, textBlob } from '@/lib/lotto/export';
 import { gradePicks } from '@/lib/lotto/grading';
 import { RANK_LABEL } from '@/lib/lotto/constants';
 import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser';
+import { naverResultToDraw, parseNaverLottoText } from '@/lib/lotto/naverPasteParser';
+import { buildBackupJson, parseBackupJson } from '@/lib/backup';
 import { fetchNewDraws } from '@/lib/sync';
 import type { Draw } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
@@ -224,6 +226,187 @@ function PickBoard() {
   );
 }
 
+/** 베타 테스터가 브라우저 데이터를 잃거나 기기를 옮길 때를 위한 전체 백업·복원 */
+function BackupCard() {
+  const { draws, tickets, feedbackLogs, picks, learningSettings, restoreBackup } = useData();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function onDownload() {
+    if (!learningSettings) return;
+    const now = new Date();
+    const json = buildBackupJson(
+      {
+        draws,
+        purchase_tickets: tickets,
+        feedback_logs: feedbackLogs,
+        saved_picks: picks,
+        learning_settings: learningSettings,
+      },
+      now.toISOString(),
+    );
+    downloadBlob(new Blob([json], { type: 'application/json' }), `lotto-backup-${now.toISOString().slice(0, 10)}.json`);
+    setError(null);
+    setMsg(
+      `백업 파일을 만들었습니다. 회차 ${draws.length}개, 구매 내역 ${tickets.length}개, 보관함 ${picks.length}개를 담았습니다.`,
+    );
+  }
+
+  async function onRestore(file: File) {
+    setMsg(null);
+    setError(null);
+    setBusy(true);
+    try {
+      const parsed = parseBackupJson(await file.text());
+      if (!parsed.ok) {
+        setError(parsed.error);
+        return;
+      }
+      const b = parsed.value;
+      const summary = `회차 ${b.draws.length}개, 구매 내역 ${b.purchase_tickets.length}개, 보관함 ${b.saved_picks.length}개, 복기 기록 ${b.feedback_logs.length}개`;
+      if (
+        !window.confirm(
+          `${summary}을(를) 현재 데이터에 병합할까요?\n같은 회차 번호는 백업 값으로 바뀌고, 이미 있는 구매·보관 항목은 한 번만 남습니다.`,
+        )
+      ) {
+        return;
+      }
+      const r = await restoreBackup(b);
+      setMsg(
+        `복원 완료: 회차 ${r.draws}개 반영, 구매 내역 ${r.tickets}개 추가 (중복 ${r.skippedTickets}개 제외), 보관함 ${r.picks}개 추가 (중복 ${r.skippedPicks}개 제외).`,
+      );
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="내 전체 데이터 백업 · 복원 (JSON)">
+      <div className="space-y-3">
+        <p className="text-sm text-slate-600">
+          회차 데이터, 구매 내역, 복기 기록, 보관함, 학습 설정을 한 파일로 저장합니다. 브라우저 캐시를 지우거나 다른 기기로 옮길 때 이 파일로 되살릴 수 있습니다.
+          복원하면 기존 데이터에 병합하며, 같은 항목은 두 번 저장되지 않습니다.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" onClick={onDownload} disabled={!learningSettings || busy}>
+            내 전체 데이터 백업 받기
+          </Button>
+          <label
+            className={`inline-flex cursor-pointer items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 ${
+              busy ? 'pointer-events-none opacity-50' : ''
+            }`}
+          >
+            {busy ? '처리 중…' : '백업 파일로 복원하기'}
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              disabled={busy}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void onRestore(f);
+              }}
+            />
+          </label>
+        </div>
+        {msg && <p className="text-sm font-semibold text-emerald-700">{msg}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
+      </div>
+    </Card>
+  );
+}
+
+function formatPrize(count: number | null, amount: number | null): string {
+  if (amount === null) return '당첨금 정보 없음';
+  const games = count === null ? '' : `${count.toLocaleString('ko-KR')}게임 · `;
+  return `${games}1게임당 ${amount.toLocaleString('ko-KR')}원`;
+}
+
+/** 네이버 검색 결과를 붙여넣어 한 회차를 빠르게 등록한다. 동행복권 서버가 막혔을 때의 대체 경로. */
+function NaverPasteCard() {
+  const { drawsByRound, applyDraws } = useData();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applyMsg, setApplyMsg] = useState<string | null>(null);
+
+  const outcome = useMemo(() => (text.trim() === '' ? null : parseNaverLottoText(text)), [text]);
+  const parsed = outcome?.ok ? outcome.value : null;
+  const existing = parsed ? drawsByRound.get(parsed.round) : undefined;
+  const differs =
+    existing !== undefined &&
+    parsed !== null &&
+    (existing.bonus !== parsed.bonus || existing.numbers.join(',') !== parsed.numbers.join(','));
+
+  async function onApply() {
+    if (!parsed) return;
+    setBusy(true);
+    setApplyError(null);
+    setApplyMsg(null);
+    try {
+      const draw = naverResultToDraw(parsed, existing);
+      const r = await applyDraws([draw]);
+      setApplyMsg(`${draw.round}회 반영 완료 (신규 ${r.added}, 수정 ${r.updated}). 구매 복기도 함께 갱신했습니다.`);
+      setText('');
+    } catch (e) {
+      setApplyError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="네이버 검색 결과 붙여넣기 (3초 빠른 등록)">
+      <div className="space-y-3">
+        <p className="text-sm text-slate-600">
+          네이버에서 “로또 회차”를 검색해 당첨번호와 당첨금액 내용을 통째로 복사해 아래에 붙여넣으세요. 동행복권 서버가 느리거나 막혔을 때 사용할 수 있습니다.
+        </p>
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={6}
+          aria-label="네이버 검색 결과 텍스트"
+          placeholder={'예) 1253회차 (2026.12.05.)\n당첨번호\n6\n12\n16\n20\n32\n41\n보너스\n18'}
+          className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
+        />
+        {outcome && !outcome.ok && <ErrorText>{outcome.error}</ErrorText>}
+        {parsed && (
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+            <p className="font-semibold">
+              {parsed.round}회 · 추첨일 {parsed.drawDate ?? '확인 안 됨'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <BallRow numbers={parsed.numbers} size="sm" />
+              <span className="text-slate-500">+</span>
+              <BallRow numbers={[parsed.bonus]} size="sm" />
+            </div>
+            <p>1등: {formatPrize(parsed.winners[0], parsed.winAmounts[0])}</p>
+            <p>
+              1등 배출 방식 — 자동 {parsed.autoWinners ?? '-'} · 수동 {parsed.manualWinners ?? '-'} · 반자동{' '}
+              {parsed.semiAutoWinners ?? '-'}
+            </p>
+            {differs && <p className="font-semibold text-amber-800">저장된 {parsed.round}회 번호와 다릅니다. 반영하면 덮어씁니다.</p>}
+            {parsed.missing.length > 0 && (
+              <p className="text-xs text-slate-500">
+                찾지 못한 항목: {parsed.missing.join(', ')}. 이 항목은 기존 저장값을 그대로 둡니다.
+              </p>
+            )}
+          </div>
+        )}
+        <Button variant="primary" onClick={onApply} disabled={!parsed || busy}>
+          {busy ? '반영 중…' : '이 회차 반영하기'}
+        </Button>
+        {applyMsg && <p className="text-sm font-semibold text-emerald-700">{applyMsg}</p>}
+        {applyError && <ErrorText>{applyError}</ErrorText>}
+      </div>
+    </Card>
+  );
+}
+
 export function DataManager() {
   const { draws, latestRound, report, store, applyDraws, picks } = useData();
   const [toast, notify] = useToast();
@@ -261,7 +444,7 @@ export function DataManager() {
     setFileMsg(null);
     try {
       const buf = await file.arrayBuffer();
-      const parsed = parseLottoFile(file.name, buf, {});
+      const parsed = await parseLottoFile(file.name, buf, {});
       const r = await applyDraws(parsed.draws);
       const dropped = Object.entries(parsed.report.dropped)
         .map(([reason, n]) => `${reason} ${n}행`)
@@ -282,9 +465,9 @@ export function DataManager() {
     if (file) void handleFile(file);
   }
 
-  function downloadDraws(kind: 'xlsx' | 'csv') {
+  async function downloadDraws(kind: 'xlsx' | 'csv') {
     if (kind === 'xlsx') {
-      downloadBlob(drawsToXlsxBlob(draws), `lotto-draws-${latestRound}.xlsx`);
+      downloadBlob(await drawsToXlsxBlob(draws), `lotto-draws-${latestRound}.xlsx`);
     } else {
       downloadBlob(textBlob(drawsToCsv(draws)), `lotto-draws-${latestRound}.csv`);
     }
@@ -314,6 +497,8 @@ export function DataManager() {
         title="데이터 관리"
         description="토요일 추첨 후 최신 회차를 동기화하고, 필요하면 직접 입력하거나 백업합니다."
       />
+
+      <NaverPasteCard />
 
       <Card title="데이터 현황">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -369,7 +554,7 @@ export function DataManager() {
           <input
             ref={inputRef}
             type="file"
-            accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm"
+            accept=".csv,.tsv,.txt,.xlsx,.xlsm"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -381,6 +566,8 @@ export function DataManager() {
         {fileMsg && <p className="mt-2 text-sm font-semibold text-emerald-700">{fileMsg}</p>}
         {fileError && <div className="mt-2"><ErrorText>{fileError}</ErrorText></div>}
       </Card>
+
+      <BackupCard />
 
       <Card title="백업 · 내보내기">
         <div className="flex flex-wrap gap-2">

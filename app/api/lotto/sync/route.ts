@@ -5,6 +5,8 @@ import type { Draw } from '@/lib/lotto/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+/** 동행복권 서버의 해외 클라우드 IP 차단을 줄이기 위해 서울 리전(icn1)에서 실행한다. */
+export const preferredRegion = 'icn1';
 
 const UPSTREAM = 'https://www.dhlottery.co.kr/common.do?method=getLottoNumber&drwNo=';
 const TIMEOUT_MS = 5000;
@@ -129,5 +131,11 @@ export async function GET(request: Request) {
   }
 
   const latest = draws.length > 0 ? draws[draws.length - 1].round : after;
-  return NextResponse.json({ ok: true, draws, latest, stopped, error });
+  // 같은 요청이 여러 베타 테스터에게서 동시에 들어와도 동행복권 서버에는 5분에 한 번만 나가도록 CDN 에 캐시한다.
+  // 실패 응답은 캐시하지 않아, 점검이 끝나면 바로 다시 조회되게 한다.
+  const headers: Record<string, string> =
+    stopped === 'error'
+      ? { 'Cache-Control': 'no-store' }
+      : { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
+  return NextResponse.json({ ok: true, draws, latest, stopped, error }, { headers });
 }

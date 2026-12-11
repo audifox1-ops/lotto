@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import { NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
 import type { DataReport, Draw } from './types';
 
@@ -31,12 +31,12 @@ for (let i = 1; i <= PICK_COUNT; i++) {
 }
 RANK_KEYS.forEach((key, idx) => {
   ALIAS_GROUPS[`${key}Winamnt`] = [`${key}Winamnt`, `${RANK_KO[idx]}당첨금`];
-  ALIAS_GROUPS[`${key}PrzwnerCo`] = [`${key}PrzwnerCo`, `${RANK_KO[idx]}당첨자수`];
+  ALIAS_GROUPS[`${key}PrzwnerCo`] = [`${key}PrzwnerCo`, `${RANK_KO[idx]}당첨자수`, `${RANK_KO[idx]}당첨자`];
 });
-/** 1등 배출 방식별 당첨자 수 (선택 컬럼) */
-ALIAS_GROUPS.autoWinners = ['autoWinners', 'auto_winners', '자동'];
-ALIAS_GROUPS.manualWinners = ['manualWinners', 'manual_winners', '수동'];
-ALIAS_GROUPS.semiAutoWinners = ['semiAutoWinners', 'semi_auto_winners', '반자동'];
+/** 1등 배출 방식별 당첨자 수 (선택 컬럼). "1등 자동 당첨자" 는 이 앱이 내보내는 엑셀의 열 이름이다. */
+ALIAS_GROUPS.autoWinners = ['autoWinners', 'auto_winners', '자동', '1등 자동 당첨자'];
+ALIAS_GROUPS.manualWinners = ['manualWinners', 'manual_winners', '수동', '1등 수동 당첨자'];
+ALIAS_GROUPS.semiAutoWinners = ['semiAutoWinners', 'semi_auto_winners', '반자동', '1등 반자동 당첨자'];
 
 /** 배출 방식 컬럼의 표준 이름 (TSV 헤더에 기록하는 이름과 같다) */
 export const WIN_TYPE_COLUMNS = ['autoWinners', 'manualWinners', 'semiAutoWinners'] as const;
@@ -239,30 +239,68 @@ export function parseDelimitedText(
   return normalizeRows(result.data, headers, source, manual);
 }
 
-export function parseWorkbook(
+/** exceljs 셀 값을 파서가 이해하는 기본형(숫자·문자열·Date·null)으로 바꾼다. 수식은 계산된 결과를 쓴다. */
+function cellPlainValue(value: ExcelJS.CellValue | undefined): unknown {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value;
+  if (typeof value === 'object') {
+    if ('richText' in value) return value.richText.map((part) => part.text).join('');
+    if ('formula' in value) return cellPlainValue(value.result);
+    if ('text' in value) return String(value.text);
+    return null;
+  }
+  return value;
+}
+
+/** .xlsx / .xlsm 첫 번째 시트를 읽는다. 첫 행은 열 이름이고, 값이 하나도 없는 행은 건너뛴다. */
+export async function parseWorkbook(
   data: ArrayBuffer,
   source: string,
   manual: Record<string, string> = {},
-): { draws: Draw[]; report: DataReport } {
-  const workbook = XLSX.read(data, { type: 'array', cellDates: true });
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) throw new LottoDataError('엑셀 파일에 시트가 없습니다.');
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[sheetName], {
-    defval: null,
-    raw: true,
+): Promise<{ draws: Draw[]; report: DataReport }> {
+  const workbook = new ExcelJS.Workbook();
+  try {
+    await workbook.xlsx.load(data);
+  } catch {
+    throw new LottoDataError('엑셀 파일을 읽을 수 없습니다. 파일이 손상되었거나 .xlsx 형식이 아닙니다.');
+  }
+  const sheet = workbook.worksheets[0];
+  if (!sheet) throw new LottoDataError('엑셀 파일에 시트가 없습니다.');
+
+  const columns: { index: number; key: string }[] = [];
+  sheet.getRow(1).eachCell({ includeEmpty: false }, (cell, index) => {
+    const key = String(cellPlainValue(cell.value) ?? '').trim();
+    if (key !== '') columns.push({ index, key });
   });
+  if (columns.length === 0) throw new LottoDataError('엑셀 파일의 첫 행에 열 이름이 없습니다.');
+
+  const rows: Record<string, unknown>[] = [];
+  for (let r = 2; r <= sheet.rowCount; r++) {
+    const row = sheet.getRow(r);
+    const record: Record<string, unknown> = {};
+    let hasValue = false;
+    for (const { index, key } of columns) {
+      const value = cellPlainValue(row.getCell(index).value);
+      record[key] = value;
+      if (value !== null && value !== '') hasValue = true;
+    }
+    if (hasValue) rows.push(record);
+  }
   if (rows.length === 0) throw new LottoDataError('엑셀 파일에 데이터 행이 없습니다.');
-  return normalizeRows(rows, Object.keys(rows[0]), source, manual);
+  return normalizeRows(rows, columns.map((c) => c.key), source, manual);
 }
 
 /** 파일 이름의 확장자로 형식을 정해 파싱한다. */
-export function parseLottoFile(
+export async function parseLottoFile(
   name: string,
   data: ArrayBuffer,
   manual: Record<string, string> = {},
-): { draws: Draw[]; report: DataReport } {
+): Promise<{ draws: Draw[]; report: DataReport }> {
   const ext = name.toLowerCase().split('.').pop() ?? '';
-  if (ext === 'xlsx' || ext === 'xlsm' || ext === 'xls') return parseWorkbook(data, name, manual);
+  if (ext === 'xls') {
+    throw new LottoDataError('구형 .xls 파일은 지원하지 않습니다. 엑셀에서 .xlsx 로 저장한 뒤 다시 올려 주세요.');
+  }
+  if (ext === 'xlsx' || ext === 'xlsm') return parseWorkbook(data, name, manual);
   if (ext !== 'csv' && ext !== 'tsv' && ext !== 'txt') {
     throw new LottoDataError(`지원하지 않는 파일 형식입니다: .${ext}`);
   }

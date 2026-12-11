@@ -1,15 +1,15 @@
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import { gameMetrics } from './analytics';
 import type { Draw } from './types';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-function workbookBlob(rows: (string | number | null)[][], sheetName: string): Blob {
-  const sheet = XLSX.utils.aoa_to_sheet(rows);
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, sheetName);
-  const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-  return new Blob([out], { type: XLSX_MIME });
+async function workbookBlob(rows: (string | number | null)[][], sheetName: string): Promise<Blob> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(sheetName);
+  sheet.addRows(rows);
+  const buffer = await workbook.xlsx.writeBuffer();
+  return new Blob([buffer], { type: XLSX_MIME });
 }
 
 export function drawsToRows(draws: Draw[]): (string | number | null)[][] {
@@ -52,7 +52,7 @@ export function drawsToRows(draws: Draw[]): (string | number | null)[][] {
   return [header, ...body];
 }
 
-export function drawsToXlsxBlob(draws: Draw[]): Blob {
+export function drawsToXlsxBlob(draws: Draw[]): Promise<Blob> {
   return workbookBlob(drawsToRows(draws), '로또 회차');
 }
 
@@ -110,7 +110,7 @@ export function gamesToRows(games: ExportGameRow[]): (string | number | null)[][
   return [header, ...body];
 }
 
-export function gamesToXlsxBlob(games: ExportGameRow[]): Blob {
+export function gamesToXlsxBlob(games: ExportGameRow[]): Promise<Blob> {
   return workbookBlob(gamesToRows(games), '추천번호');
 }
 

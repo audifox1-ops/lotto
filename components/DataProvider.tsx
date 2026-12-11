@@ -24,6 +24,9 @@ import type {
   StoreInfo,
 } from '@/lib/lotto/types';
 import { createStore, getPublicEnv, loadInitialDataset, type LottoStore } from '@/lib/storage';
+import { AUTO_SYNC_SESSION_KEY, shouldAutoSync } from '@/lib/autoSync';
+import { selectNewPicks, selectNewTickets, type BackupData } from '@/lib/backup';
+import { fetchNewDraws } from '@/lib/sync';
 
 const SNAPSHOT_KEY = 'lotto.v2.snapshotLatest';
 
@@ -42,6 +45,11 @@ export interface DataContextValue {
   applyDraws: (incoming: Draw[]) => Promise<{ added: number; updated: number }>;
   delta: DeltaReport | null;
   dismissDelta: () => void;
+  /** 앱을 열었을 때 자동으로 반영된 신규 회차 알림. 없으면 null. */
+  autoSyncNotice: { round: number; added: number } | null;
+  dismissAutoSyncNotice: () => void;
+  /** 백업 파일 내용을 현재 데이터에 병합한다. */
+  restoreBackup: (backup: BackupData) => Promise<BackupRestoreResult>;
   reload: () => void;
 
   /* 구매 복기 & 자가학습 */
@@ -59,6 +67,15 @@ export interface DataContextValue {
   deleteTicket: (id: string) => Promise<void>;
   setLearningStrength: (value: number) => Promise<void>;
   resetLearning: () => Promise<void>;
+}
+
+export interface BackupRestoreResult {
+  /** 새로 반영되거나 값이 바뀐 회차 수 */
+  draws: number;
+  tickets: number;
+  skippedTickets: number;
+  picks: number;
+  skippedPicks: number;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -86,6 +103,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<AdaptiveProfile | null>(null);
   const [learningSettings, setLearningSettings] = useState<LearningSettings | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [autoSyncNotice, setAutoSyncNotice] = useState<{ round: number; added: number } | null>(null);
+  const autoSyncStartedRef = useRef(false);
   const storeRef = useRef<LottoStore | null>(null);
   const drawsRef = useRef<Draw[]>([]);
 
@@ -172,6 +191,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [commitDraws, syncFeedback],
   );
+
+  // 토요일 추첨 이후 앱을 열면 신규 회차를 한 번 조용히 가져온다 (브라우저 세션당 1회).
+  // 실패하면 아무 화면도 띄우지 않고, 데이터 관리 탭에서 직접 동기화하도록 둔다.
+  useEffect(() => {
+    if (status !== 'ready' || autoSyncStartedRef.current) return;
+    const latest = drawsRef.current[drawsRef.current.length - 1];
+    if (!latest || !shouldAutoSync(latest.date, Date.now())) return;
+    if (window.sessionStorage.getItem(AUTO_SYNC_SESSION_KEY) === '1') return;
+    autoSyncStartedRef.current = true;
+    window.sessionStorage.setItem(AUTO_SYNC_SESSION_KEY, '1');
+    void (async () => {
+      try {
+        const res = await fetchNewDraws(latest.round);
+        if (res.draws.length === 0) return;
+        await applyDraws(res.draws);
+        setAutoSyncNotice({ round: res.draws[res.draws.length - 1].round, added: res.draws.length });
+      } catch {
+        // 점검이나 네트워크 오류는 조용히 넘긴다.
+      }
+    })();
+  }, [status, applyDraws]);
 
   const addTicket = useCallback(
     async (input: TicketInput): Promise<TicketAddResult> => {
@@ -279,6 +319,46 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setDelta(null);
   }, []);
 
+  const dismissAutoSyncNotice = useCallback(() => setAutoSyncNotice(null), []);
+
+  /** 백업의 회차는 같은 번호를 덮어쓰고, 구매·보관 항목은 내용이 같으면 한 번만 넣는다. 끝나면 복기를 다시 계산한다. */
+  const restoreBackup = useCallback(
+    async (backup: BackupData): Promise<BackupRestoreResult> => {
+      const st = storeRef.current;
+      if (!st) throw new Error('저장소가 아직 준비되지 않았습니다.');
+      const drawResult = await applyDraws(backup.draws);
+      const ticketsToAdd = selectNewTickets(await st.listTickets(), backup.purchase_tickets);
+      if (ticketsToAdd.length > 0) {
+        await st.addTicketsBatch(
+          ticketsToAdd.map((t) => ({
+            round: t.round,
+            source: t.source,
+            games: t.games,
+            gameSources: t.gameSources,
+            cost: t.cost,
+            memo: t.memo,
+          })),
+        );
+      }
+      const picksToAdd = selectNewPicks(await st.listPicks(), backup.saved_picks);
+      for (const p of picksToAdd) {
+        await st.addPick({ targetRound: p.targetRound, mode: p.mode, numbers: p.numbers, memo: p.memo });
+      }
+      if (backup.feedback_logs.length > 0) await st.saveFeedbackLogs(backup.feedback_logs, []);
+      await st.saveLearningSettings(backup.learning_settings);
+      await syncFeedback(st, drawsRef.current);
+      await refreshPicks();
+      return {
+        draws: drawResult.added + drawResult.updated,
+        tickets: ticketsToAdd.length,
+        skippedTickets: backup.purchase_tickets.length - ticketsToAdd.length,
+        picks: picksToAdd.length,
+        skippedPicks: backup.saved_picks.length - picksToAdd.length,
+      };
+    },
+    [applyDraws, syncFeedback, refreshPicks],
+  );
+
   const value = useMemo<DataContextValue>(() => {
     const drawsByRound = new Map(draws.map((d) => [d.round, d]));
     return {
@@ -306,6 +386,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       deleteTicket,
       setLearningStrength,
       resetLearning,
+      autoSyncNotice,
+      dismissAutoSyncNotice,
+      restoreBackup,
     };
   }, [
     status,
@@ -329,6 +412,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     deleteTicket,
     setLearningStrength,
     resetLearning,
+    autoSyncNotice,
+    dismissAutoSyncNotice,
+    restoreBackup,
   ]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

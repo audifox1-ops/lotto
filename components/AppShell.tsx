@@ -10,6 +10,7 @@ import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
 import { QuickStartBanner } from './QuickStartBanner';
 import { UserManual } from './UserManual';
+import { FeedbackButton } from './FeedbackButton';
 import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
 import type { ScreenKey } from '@/lib/manual/content';
@@ -136,6 +137,7 @@ export function AppShell() {
             >
               사용 가이드
             </button>
+            <FeedbackButton />
           </div>
         </div>
       </header>
@@ -155,6 +157,15 @@ export function AppShell() {
         <div className="space-y-4">
           <SharedBanner />
           {data.delta && <DeltaBanner delta={data.delta} onDismiss={data.dismissDelta} />}
+          {data.autoSyncNotice && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 shadow-card"
+            >
+              <span>{`최신 ${data.autoSyncNotice.round}회차 당첨번호가 자동 반영되었습니다.`}</span>
+              <Button onClick={data.dismissAutoSyncNotice}>닫기</Button>
+            </div>
+          )}
           <QuickStartBanner onOpenManual={() => setManualOpen(true)} reopenToken={reopenToken} />
 
           <nav className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card" role="tablist" aria-label="주요 화면">
@@ -188,8 +199,9 @@ export function AppShell() {
           <TrustBadge kind="fresh">데이터는 이 기기에 저장</TrustBadge>
         </div>
         <p className="text-xs leading-relaxed text-slate-500">
-          로또 6/45는 매 회차 독립 추첨되는 무작위 시행입니다. 과거 통계는 당첨 확률을 높이지 않으며, 이 도구의 목적은 패턴 시각화와 선택 편향 교정입니다.
-          결과는 오락·참고용이며 당첨을 보장하지 않습니다.
+          본 서비스는 역대 당첨 데이터의 통계적 패턴을 시각화하고 번호 선택 편향을 분석하는 도구이며, 로또는 매 회차 독립시행이므로 특정 조합의 당첨을 보장하지 않습니다.
+          과거 통계는 당첨 확률을 높이지 않습니다. 분석 결과는 오락·참고 목적으로만 사용해 주시고, 구매 금액은 여유 있는 범위에서 정하세요. 공식 당첨 결과는 동행복권 사이트에서 확인할 수 있습니다.
+          현재 베타 버전이며 데이터는 이 기기의 브라우저에 저장됩니다. 중요한 기록은 데이터 관리 탭에서 전체 백업을 받아 두세요.
         </p>
       </footer>
 

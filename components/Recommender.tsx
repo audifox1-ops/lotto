@@ -447,10 +447,10 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
     }
   }
 
-  function onDownload(kind: 'xlsx' | 'txt') {
+  async function onDownload(kind: 'xlsx' | 'txt') {
     if (!results) return;
     if (kind === 'xlsx') {
-      downloadBlob(gamesToXlsxBlob(exportRows), `lotto-${target}-games.xlsx`);
+      downloadBlob(await gamesToXlsxBlob(exportRows), `lotto-${target}-games.xlsx`);
     } else {
       downloadBlob(textBlob(gamesToText(target, exportRows)), `lotto-${target}-games.txt`);
     }
