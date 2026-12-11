@@ -1,20 +1,20 @@
 /**
- * 1등 배출 방식(자동·수동·반자동) 당첨자 수를 동행복권 회차 상세 페이지에서 모아
+ * 1등 배출 방식(자동·수동·반자동) 당첨자 수를 동행복권 lt645 결과 JSON 에서 모아
  * public/data/lotto_initial.tsv 에 채워 넣는 로컬 일괄 보강 CLI.
  *
  *   npm run enrich:wintypes -- [--from 1] [--to 1253] [--limit 50] [--force]
- *                              [--concurrency 4] [--delay 150] [--file <tsv 경로>]
+ *                              [--concurrency 4] [--delay 150] [--file <tsv 경로>] [--debug]
  *
  * - 이미 세 값이 모두 채워진 회차는 건너뛴다 (이어받기). --force 면 전체를 다시 받는다.
- * - 동행복권 서버 부하를 줄이려고 동시 요청 수(기본 4)와 요청 간 지연(기본 150ms)을 둔다.
- * - 실패는 최대 2회 재시도한다. 끝까지 실패한 회차는 빈 칸으로 남고, 다음 실행 때 다시 시도한다.
- * - 저장은 임시 파일을 쓴 뒤 rename 하는 원자적 방식이며, 진행 중에도 주기적으로 저장한다.
- * - 출력 인코딩은 UTF-8 이다 (앱의 파서는 UTF-8 을 먼저 시도하므로 그대로 읽힌다).
+ * - 채운 값이 한 건도 없으면 파일을 쓰지 않는다 (실패한 실행이 데이터를 덮어쓰지 않도록).
+ * - 파일은 항상 UTF-8 + LF(\n) 로 쓴다. OS 와 무관하게 줄바꿈이 바뀌지 않는다.
+ * - 실패는 최대 2회 재시도한다 (네트워크·HTTP 오류만). 차단·구조 변경·추첨 전 회차는 재시도하지 않는다.
+ * - --debug: 회차마다 HTTP 상태, 리다이렉트 위치, 응답 종류, 실패 사유를 출력한다.
  */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fetchWinTypeSafe, decodeWinTypeHtml, parseWinTypeFromHtml, winTypeUrl } from '../lib/lotto/winTypeHtml.mjs';
+import { decodeWinTypeHtml, fetchWinTypeDiagnosed, parseWinTypeFromHtml, winTypeUrl } from '../lib/lotto/winTypeHtml.mjs';
 
 export const WIN_COLUMNS = ['autoWinners', 'manualWinners', 'semiAutoWinners'];
 const ALIASES = {
@@ -99,10 +99,18 @@ export function applyWinType(table, rowIndex, counts) {
   return touched;
 }
 
-/** 표를 TSV 텍스트로 되돌린다. */
+/** 표를 TSV 텍스트로 되돌린다. 줄바꿈은 항상 LF 이다. */
 export function serializeTsv(table) {
   const lines = [table.header.join('\t'), ...table.rows.map((row) => row.join('\t'))];
   return lines.join('\n') + '\n';
+}
+
+/**
+ * 파일을 써도 되는지 결정한다. 이번 실행에서 실제로 채운 값이 한 건도 없으면 쓰지 않는다.
+ * (열만 새로 추가되었거나 전부 실패한 실행이 원본을 바꾸지 않도록 하는 방어 장치)
+ */
+export function shouldWriteTable({ filled }) {
+  return filled > 0;
 }
 
 /** 임시 파일에 쓴 뒤 rename 한다. 쓰기 도중 끊겨도 원본이 깨지지 않는다. */
@@ -114,19 +122,43 @@ export async function writeAtomic(file, text) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 재시도 포함 조회. 값이 전혀 없으면(구조 변경·비공개 회차) 재시도하지 않는다. */
-export async function fetchWithRetry(round, { retries = 2, delayMs = 500, fetchImpl = fetch } = {}) {
-  let counts = {};
+/**
+ * 재시도 포함 조회. 네트워크·HTTP 오류만 재시도한다.
+ * 추첨 전 회차(not_drawn), 세부 집계 없음(no_breakdown)은 바로 끝낸다.
+ * @returns {Promise<{ counts: object, ok: boolean, kind: string, reason?: string, http: object, attempts: number }>}
+ */
+export async function fetchWithRetry(round, { retries = 2, delayMs = 500, timeoutMs = 10000, fetchImpl = fetch } = {}) {
+  let last;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    counts = await fetchWinTypeSafe(round, { timeoutMs: 10000, fetchImpl });
-    if (Object.keys(counts).length > 0) return { counts, ok: true };
+    last = await fetchWinTypeDiagnosed(round, { timeoutMs, fetchImpl });
+    if (last.kind !== 'error') return { ...last, attempts: attempt + 1 };
     if (attempt < retries) await sleep(delayMs * (attempt + 1));
   }
-  return { counts, ok: false };
+  return { ...last, attempts: retries + 1 };
+}
+
+/** --debug 한 줄 요약. HTTP 상태, 리다이렉트 위치, 응답 종류와 길이, 결과를 보여 준다. */
+export function formatDebugLine(round, r) {
+  const h = r.http ?? {};
+  const parts = [`${round}회`];
+  if (h.status !== undefined) parts.push(`HTTP ${h.status}`);
+  if (h.location) parts.push(`→ ${h.location}`);
+  if (h.contentType) parts.push(`type=${h.contentType}`);
+  if (h.bodyLength !== undefined) parts.push(`len=${h.bodyLength}`);
+  parts.push(r.ok ? `OK ${JSON.stringify(r.counts)}` : `${r.kind}: ${r.reason ?? ''}`);
+  if (r.attempts > 1) parts.push(`(시도 ${r.attempts}회)`);
+  return `[debug] ${parts.join(' ')}`;
+}
+
+/** 실패 사유별 건수를 많은 순서로 정리한다. */
+export function summarizeFailures(failures) {
+  const counts = new Map();
+  for (const f of failures) counts.set(f.reason, (counts.get(f.reason) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([reason, n]) => ({ reason, n }));
 }
 
 function parseArgs(argv) {
-  const opts = { from: -Infinity, to: Infinity, limit: Infinity, force: false, concurrency: 4, delay: 150, file: null };
+  const opts = { from: -Infinity, to: Infinity, limit: Infinity, force: false, concurrency: 4, delay: 150, file: null, debug: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -134,6 +166,7 @@ function parseArgs(argv) {
     else if (a === '--to') opts.to = Number(next());
     else if (a === '--limit') opts.limit = Number(next());
     else if (a === '--force') opts.force = true;
+    else if (a === '--debug') opts.debug = true;
     else if (a === '--concurrency') opts.concurrency = Math.max(1, Number(next()));
     else if (a === '--delay') opts.delay = Math.max(0, Number(next()));
     else if (a === '--file') opts.file = next();
@@ -155,46 +188,52 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(`대상 ${targets.length}개 회차 (동시 ${opts.concurrency}, 지연 ${opts.delay}ms) · ${path.relative(process.cwd(), file)}`);
   if (targets.length === 0) {
     console.log('보강할 회차가 없습니다. 이미 모두 채워져 있습니다. (전체 재수집은 --force)');
-    // 열이 새로 추가된 경우에도 파일 구조는 갱신해 둔다.
-    await writeAtomic(file, serializeTsv(table));
     return;
   }
+  if (opts.debug) console.log(`[debug] 요청 주소 예: ${winTypeUrl(targets[0].round)}`);
 
   let done = 0;
   let filled = 0;
-  let failed = 0;
   let cursor = 0;
-  const failedRounds = [];
+  const failures = [];
 
   const worker = async () => {
     while (cursor < targets.length) {
       const target = targets[cursor++];
       await sleep(opts.delay);
-      const { counts, ok } = await fetchWithRetry(target.round);
+      const r = await fetchWithRetry(target.round);
       done += 1;
-      if (ok && applyWinType(table, target.rowIndex, counts)) {
+      if (opts.debug) console.log(formatDebugLine(target.round, r));
+      if (r.ok && applyWinType(table, target.rowIndex, r.counts)) {
         filled += 1;
       } else {
-        failed += 1;
-        failedRounds.push(target.round);
+        failures.push({ round: target.round, reason: r.reason ?? r.kind });
       }
-      if (done % 25 === 0) {
+      if (shouldWriteTable({ filled }) && done % 25 === 0) {
         await writeAtomic(file, serializeTsv(table));
       }
       if (done % 20 === 0 || done === targets.length) {
-        console.log(`[${done}/${targets.length}] 채움 ${filled} · 실패/비공개 ${failed} (최근 ${target.round}회)`);
+        console.log(`[${done}/${targets.length}] 채움 ${filled} · 실패/비공개 ${failures.length} (최근 ${target.round}회)`);
       }
     }
   };
 
   await Promise.all(Array.from({ length: Math.min(opts.concurrency, targets.length) }, () => worker()));
-  await writeAtomic(file, serializeTsv(table));
 
-  console.log(`완료: 채움 ${filled}개, 실패/비공개 ${failed}개.`);
-  if (failedRounds.length > 0) {
-    const sample = failedRounds.slice(0, 20).join(', ');
-    console.log(`빈 칸으로 남은 회차(일부): ${sample}${failedRounds.length > 20 ? ' …' : ''}`);
-    console.log('같은 명령을 다시 실행하면 빈 칸만 이어서 채웁니다.');
+  if (shouldWriteTable({ filled })) {
+    await writeAtomic(file, serializeTsv(table));
+    console.log(`저장: ${filled}개 회차 값을 기록했습니다.`);
+  } else {
+    console.log('채운 값이 없어 파일을 쓰지 않았습니다 (기존 데이터 보호).');
+  }
+
+  console.log(`완료: 채움 ${filled}개, 실패/비공개 ${failures.length}개.`);
+  if (failures.length > 0) {
+    console.log('실패 사유 요약:');
+    for (const { reason, n } of summarizeFailures(failures)) console.log(`  · ${reason} — ${n}건`);
+    const sample = failures.slice(0, 20).map((f) => f.round).join(', ');
+    console.log(`실패 회차(일부): ${sample}${failures.length > 20 ? ' …' : ''}`);
+    console.log('같은 명령을 다시 실행하면 빈 칸만 이어서 채웁니다. 원인 확인은 --debug 를 붙이세요.');
   }
 }
 
