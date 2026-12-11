@@ -8,7 +8,8 @@ import { slipPriceLabel } from '@/lib/lotto/share';
 /** 현장 마킹 모드에 보여 줄 용지 한 장 (최대 5게임) */
 export interface MarkingSlip {
   slipIndex: number;
-  games: number[][];
+  /** 슬롯 위치(A~E) 순서 그대로. 비워 둔 슬롯은 null 이며 마킹 대상에서 건너뛴다. */
+  games: (number[] | null)[];
 }
 
 interface WakeLockSentinelLike {
@@ -173,7 +174,8 @@ export function MarkingModeModal({
         ? { text: '화면 꺼짐 방지 확인 중', tone: 'bg-slate-600 text-white' }
         : { text: '수동 화면 유지 권장 · 자동 잠금 설정을 확인하세요', tone: 'bg-amber-300 text-slate-900' };
 
-  const markedInSlip = slip.games.filter((_, gi) => marked.has(`${slip.slipIndex}:${gi}`)).length;
+  const activeCount = slip.games.filter((g) => g !== null).length;
+  const markedInSlip = slip.games.filter((g, gi) => g !== null && marked.has(`${slip.slipIndex}:${gi}`)).length;
 
   return (
     <div role="dialog" aria-modal="true" aria-label="복권방 현장 마킹 모드" className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-white text-slate-950">
@@ -182,9 +184,9 @@ export function MarkingModeModal({
           <div className="min-w-0">
             <p className="text-xl font-black tabular-nums">
               {current + 1}장 / 총 {total}장
-              <span className="ml-2 text-base font-bold text-blue-200">({slipPriceLabel(slip.games.length)})</span>
+              <span className="ml-2 text-base font-bold text-blue-200">({slipPriceLabel(activeCount)})</span>
             </p>
-            <p className="text-sm font-semibold text-blue-100">{round}회 · 마킹 {markedInSlip}/{slip.games.length}게임 완료</p>
+            <p className="text-sm font-semibold text-blue-100">{round}회 · 마킹 {markedInSlip}/{activeCount}게임 완료</p>
           </div>
           <button
             type="button"
@@ -216,6 +218,18 @@ export function MarkingModeModal({
 
       <main className="flex-1 space-y-4 overflow-y-auto p-4">
         {slip.games.map((nums, gi) => {
+          if (nums === null) {
+            return (
+              <section
+                key={gi}
+                aria-label={`${SLOT_LABELS[gi]} 빈 슬롯`}
+                className="rounded-2xl border-4 border-dashed border-slate-300 bg-slate-50 p-4"
+              >
+                <p className="text-2xl font-black text-slate-400">{SLOT_LABELS[gi]}</p>
+                <p className="mt-1 text-base font-bold text-slate-500">마킹 건너뛰기 (빈 슬롯)</p>
+              </section>
+            );
+          }
           const checked = marked.has(`${slip.slipIndex}:${gi}`);
           return (
             <section

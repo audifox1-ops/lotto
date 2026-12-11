@@ -47,6 +47,19 @@ import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTo
 import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { PresetBar } from './PresetBar';
+import { NumberPickerModal } from './NumberPickerModal';
+import {
+  addCustomGameAutoPlace,
+  clearAllSlips,
+  clearSlot,
+  flattenActiveGames,
+  groupIntoSlips,
+  removeSlip,
+  setSlotGame,
+  type PickOrigin,
+  type PlacementPayload,
+  type Slip,
+} from '@/lib/lotto/pickEditor';
 import {
   applyPresetWithHistory,
   clearNumbersWithHistory,
@@ -80,6 +93,20 @@ interface ShownGame extends GameResult {
   slotLabel: string;
   roleLabel: string | null;
   rationale: string | null;
+  /** 추천으로 받은 번호인지, 직접 입력·수정한 번호인지 */
+  origin: PickOrigin;
+}
+
+/** 번호 시트를 어떤 목적으로 열었는지 */
+type PickerState =
+  | { kind: 'add' }
+  | { kind: 'slot'; slipIndex: number; slotIndex: number }
+  | { kind: 'edit'; slipIndex: number; slotIndex: number; game: ShownGame };
+
+/** 실수로 지운 뒤 되돌릴 수 있도록 지우기 직전 상태를 든다 */
+interface UndoState {
+  slips: Slip<ShownGame>[] | null;
+  message: string;
 }
 
 /** 용지(1장 = 5게임) 단위로 묶인 결과의 인덱스 목록 */
@@ -308,7 +335,15 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const [applyAdaptive, setApplyAdaptive] = useState(false);
 
   /* 결과 */
-  const [results, setResults] = useState<ShownGame[] | null>(null);
+  /* 결과는 슬롯 위치(용지 × A~E)를 그대로 유지한다. 빈 슬롯은 null 로 남고 뒤 게임을 당기지 않는다. */
+  const [slotSlips, setSlotSlips] = useState<Slip<ShownGame>[] | null>(null);
+  const results = useMemo<ShownGame[] | null>(() => {
+    if (!slotSlips) return null;
+    const flat = flattenActiveGames(slotSlips);
+    return flat.length > 0 ? flat : null;
+  }, [slotSlips]);
+  const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [picker, setPicker] = useState<PickerState | null>(null);
   const [resultEngine, setResultEngine] = useState<'auto' | 'manual'>('auto');
   const [resultMode, setResultMode] = useState<Mode>('D');
   const [resultAdaptive, setResultAdaptive] = useState(false);
@@ -346,11 +381,115 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const [markingStart, setMarkingStart] = useState<number | null>(null);
   const markingSlips = useMemo<MarkingSlip[]>(
     () =>
-      results
-        ? groupBySlip(results).map((s) => ({ slipIndex: s.slipIndex, games: s.indices.map((i) => results[i].numbers) }))
-        : [],
-    [results],
+      (slotSlips ?? [])
+        .filter((s) => s.slots.some((g) => g !== null))
+        .map((s) => ({ slipIndex: s.slipIndex, games: s.slots.map((g) => (g ? g.numbers : null)) })),
+    [slotSlips],
   );
+
+  /* 결과 카드용: 용지마다 A~E 슬롯을 그대로 펼친다. indices 는 평평한 results 안의 위치(선택·구매 등록에 쓴다). */
+  const slotCards = useMemo(
+    () =>
+      (slotSlips ?? []).map((s) => {
+        const cells = s.slots.map((g, slot) => ({
+          slot,
+          slotLabel: SLOT_LABELS[slot],
+          game: g,
+          index: g && results ? results.indexOf(g) : -1,
+        }));
+        return {
+          slipIndex: s.slipIndex,
+          cells,
+          indices: cells.filter((c) => c.index >= 0).map((c) => c.index),
+        };
+      }),
+    [slotSlips, results],
+  );
+
+
+  /* 편집 공통 처리: 결과를 바꾸고, 선택 상태와 공유할 용지 번호를 맞춘다. */
+  function commitSlips(next: Slip<ShownGame>[], message?: string) {
+    if (slotSlips === null) {
+      setResultEngine('manual');
+      setResultAdaptive(false);
+    }
+    setSlotSlips(next);
+    setSelected(new Set());
+    const first = next[0]?.slipIndex ?? 1;
+    setShareSlip((prev) => (next.some((s) => s.slipIndex === prev) ? prev : first));
+    if (message) notify(message);
+  }
+
+  /** 지우기 직전 상태를 저장한다. 되돌리기 배너가 이 상태로 복구한다. */
+  function rememberForUndo(message: string) {
+    setUndoState({ slips: slotSlips, message });
+  }
+
+  function deleteSlot(slipIndex: number, slotIndex: number) {
+    if (!slotSlips) return;
+    rememberForUndo(`${slipIndex}장 ${SLOT_LABELS[slotIndex]}줄 비워짐`);
+    commitSlips(clearSlot(slotSlips, slipIndex, slotIndex));
+  }
+
+  function deleteSlip(slipIndex: number) {
+    if (!slotSlips) return;
+    rememberForUndo(`${slipIndex}장 전체 삭제됨`);
+    commitSlips(removeSlip(slotSlips, slipIndex));
+  }
+
+  function deleteAllSlips() {
+    if (!slotSlips) return;
+    const count = flattenActiveGames(slotSlips).length;
+    rememberForUndo(`${count}게임 전체 삭제됨`);
+    commitSlips(clearAllSlips());
+  }
+
+  function undoDelete() {
+    if (!undoState) return;
+    const restored = undoState.slips;
+    setUndoState(null);
+    setSelected(new Set());
+    setSlotSlips(restored);
+    notify('삭제를 되돌렸습니다.');
+  }
+
+  /** 편집 결과를 화면용 게임 객체로 만든다. 직접 입력 게임은 추천 통계 필드가 없으므로 0 으로 둔다. */
+  function makeShown(p: PlacementPayload): ShownGame {
+    return {
+      numbers: p.numbers,
+      mode: resultMode,
+      relaxLevel: 0,
+      attempts: 0,
+      violations: [],
+      warnings: p.meta.antiCrowd.grade === '희석 주의' ? [...p.meta.antiCrowd.reasons] : [],
+      slipIndex: p.slipIndex,
+      slotLabel: p.slotLabel,
+      roleLabel: p.meta.roleLabel,
+      rationale: p.meta.rationale,
+      origin: p.meta.origin,
+    };
+  }
+
+  /** 번호 시트에서 적용을 눌렀을 때. 오류가 있으면 메시지를 돌려주고 시트는 그대로 둔다. */
+  function submitPicker(numbers: number[]): string | null {
+    if (!picker) return null;
+    const base = slotSlips ?? [];
+    if (picker.kind === 'add') {
+      const r = addCustomGameAutoPlace(base, numbers, draws, makeShown);
+      if (r.error) return r.error;
+      setUndoState(null);
+      commitSlips(r.slips, r.placed ? `${r.placed.slipIndex}장 ${SLOT_LABELS[r.placed.slotIndex]}줄에 내 번호를 넣었습니다.` : '내 번호를 추가했습니다.');
+      setPicker(null);
+      return null;
+    }
+    const mode = picker.kind === 'edit' && picker.game.origin !== 'custom' ? 'edited' : 'custom';
+    const r = setSlotGame(base, picker.slipIndex, picker.slotIndex, numbers, draws, mode, makeShown);
+    if (r.error) return r.error;
+    setUndoState(null);
+    commitSlips(r.slips, `${picker.slipIndex}장 ${SLOT_LABELS[picker.slotIndex]}줄을 저장했습니다.`);
+    setPicker(null);
+    return null;
+  }
 
   function openMarkingMode(slipIndex: number | null) {
     setMarkingStart(slipIndex);
@@ -425,6 +564,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             slotLabel: g.slotLabel,
             roleLabel: g.roleLabel,
             rationale: g.rationale,
+            origin: 'recommended' as const,
           }));
           setResultMode('D');
           setResultAdaptive(plan.feedbackApplied.applied);
@@ -452,11 +592,13 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             slotLabel: SLOT_LABELS[i % SLIP_GAMES],
             roleLabel: null,
             rationale: null,
+            origin: 'recommended' as const,
           }));
           setResultMode(mode);
           setResultAdaptive(mode === 'D' || applyAdaptive);
         }
-        setResults(shown);
+        setSlotSlips(groupIntoSlips(shown));
+        setUndoState(null);
         setResultEngine(next);
         setEngine(next);
         setSelected(new Set());
@@ -464,7 +606,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         setShareSlip(1);
         setPurchaseNotice(null);
       } catch (e) {
-        setResults(null);
+        setSlotSlips(null);
+        setUndoState(null);
         setRunError(e instanceof LottoConstraintError ? e.message : errorMessage(e));
       } finally {
         setBusy(false);
@@ -717,6 +860,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 다른 조합 다시 뽑기
               </Button>
             )}
+            <Button onClick={() => setPicker({ kind: 'add' })} disabled={busy}>
+              + 내 번호 직접 추가
+            </Button>
           </div>
           {runError && <ErrorText>{runError}</ErrorText>}
         </div>
@@ -893,12 +1039,31 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         onRegisterAll={registerAllFromMarking}
       />
 
+      {picker && (
+        <NumberPickerModal
+          title={
+            picker.kind === 'add'
+              ? '내 번호 추가'
+              : picker.kind === 'edit'
+                ? `${picker.slipIndex}장 ${SLOT_LABELS[picker.slotIndex]}줄 수정`
+                : `${picker.slipIndex}장 ${SLOT_LABELS[picker.slotIndex]}줄 채우기`
+          }
+          initialNumbers={picker.kind === 'edit' ? picker.game.numbers : []}
+          draws={draws}
+          submitLabel={picker.kind === 'add' ? '내 번호 추가' : '이 슬롯에 적용'}
+          onClose={() => setPicker(null)}
+          onSubmit={submitPicker}
+        />
+      )}
+
       {/* 3. 결과 */}
-      {results && (
+      {(results || undoState) && (
         <Card
-          title={`추천 결과 · ${target}회 대상 · ${results.length}게임 · ${slips.length}장`}
+          title={`추천 결과 · ${target}회 대상 · ${(results ?? []).length}게임 · ${slips.length}장`}
           action={
             <div className="flex flex-wrap gap-2">
+              <Button onClick={() => setPicker({ kind: 'add' })}>+ 내 번호 추가</Button>
+              <Button onClick={deleteAllSlips} disabled={!results}>전체 삭제</Button>
               <span className="inline-flex items-center gap-1.5">
                 <Button
                   variant="primary"
@@ -925,6 +1090,19 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
           {resultAdaptive && (
             <p className="mb-3 text-xs text-emerald-800">
               ✓ 누적 학습 보정 적용됨 · {resultEngine === 'auto' ? '자율 분석 계획에 반영' : '수동 설정'}
+            </p>
+          )}
+
+          {undoState && (
+            <div role="status" className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 shadow-sm">
+              <span>{undoState.message}</span>
+              <Button onClick={undoDelete}>↩ 삭제 취소</Button>
+            </div>
+          )}
+
+          {(slotSlips ?? []).length === 0 && (
+            <p className="mb-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600">
+              모든 게임을 비웠습니다. [+ 내 번호 추가]로 직접 넣거나 삭제 취소로 되돌릴 수 있어요.
             </p>
           )}
 
@@ -978,7 +1156,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                   ? '등록 중…'
                   : `선택한 ${selected.size}게임 · ${Math.ceil(selected.size / SLIP_GAMES)}장 영수증 분할 등록 (${won(selected.size * COST_PER_GAME)})`}
               </Button>
-              <Button onClick={() => setSelected(new Set(results.map((_, i) => i).filter((i) => !registeredIndices.has(i))))}>
+              <Button onClick={() => setSelected(new Set((results ?? []).map((_, i) => i).filter((i) => !registeredIndices.has(i))))}>
                 전체 선택
               </Button>
               <Button onClick={() => setSelected(new Set())}>선택 해제</Button>
@@ -1015,7 +1193,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
           </div>
 
           <div className="space-y-4">
-            {slips.map((slip) => {
+            {slotCards.map((slip) => {
               const slipRegistered = slip.indices.every((i) => registeredIndices.has(i));
               const selectableHere = slip.indices.filter((i) => !registeredIndices.has(i));
               const slipSelected = selectableHere.length > 0 && selectableHere.every((i) => selected.has(i));
@@ -1035,7 +1213,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                       이 용지 {slip.indices.length}게임 선택/해제
                     </label>
                     <span className="text-sm font-bold text-slate-800">
-                      {slip.slipIndex}장 ({won(slip.indices.length * COST_PER_GAME)})
+                      {slip.slipIndex}장 · {slip.indices.length}게임 ({won(slip.indices.length * COST_PER_GAME)})
                     </span>
                     {slipRegistered ? (
                       <Badge tone="green">1장 등록 완료</Badge>
@@ -1060,13 +1238,30 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                       })}>
                         {isCollapsed ? '펼치기' : '접기'}
                       </Button>
+                      <Button onClick={() => deleteSlip(slip.slipIndex)}>이 용지 삭제</Button>
                     </span>
                   </div>
 
                   {!isCollapsed && (
                     <div className="space-y-3">
-                      {slip.indices.map((i) => {
-                        const g = results[i];
+                      {slip.cells.map((cell) => {
+                        if (!cell.game || cell.index < 0) {
+                          return (
+                            <div
+                              key={`empty-${slip.slipIndex}-${cell.slot}`}
+                              className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3"
+                            >
+                              <Badge tone="slate">{cell.slotLabel} · 비어 있음 (건너뛰기)</Badge>
+                              <span className="ml-auto">
+                                <Button onClick={() => setPicker({ kind: 'slot', slipIndex: slip.slipIndex, slotIndex: cell.slot })}>
+                                  + 내 번호 채우기
+                                </Button>
+                              </span>
+                            </div>
+                          );
+                        }
+                        const g = cell.game;
+                        const i = cell.index;
                         const m = gameMetrics(g.numbers);
                         const ac = scoreAntiCrowd(g.numbers, latestNumbers);
                         const registered = registeredIndices.has(i);
@@ -1092,7 +1287,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                                 {ac.grade} {ac.score}점
                               </Badge>
                               <InfoTooltip title="희소 점수 (Anti-Crowd)" text={termHelp('희소 점수 (Anti-Crowd)')} />
-                              <span className="ml-auto">
+                              <span className="ml-auto flex flex-wrap items-center gap-2">
+                                <Button onClick={() => setPicker({ kind: 'edit', slipIndex: slip.slipIndex, slotIndex: cell.slot, game: g })}>
+                                  수정
+                                </Button>
+                                <Button onClick={() => deleteSlot(slip.slipIndex, cell.slot)}>삭제</Button>
                                 {registered ? (
                                   <Badge tone="green">구매 등록됨 ({purchaseTarget}회)</Badge>
                                 ) : (
