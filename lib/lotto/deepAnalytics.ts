@@ -7,7 +7,8 @@
  * 4) analyzeCrowdDilution      : 인기 편중 지수(Crowd Index), 자동·수동 배출 교차 분석, Anti-Crowd 점수
  */
 import { acValue, consecutivePairs, frequency, gapSinceLast } from './analytics';
-import { isRollover, LOW_CUTOFF, NUM_MAX, PICK_COUNT, TOTAL_COMBINATIONS, ticketPriceForRound } from './constants';
+import { isRollover, LOW_CUTOFF, NUM_MAX, NUM_MIN, PICK_COUNT, TOTAL_COMBINATIONS, ticketPriceForRound } from './constants';
+import { gradeNumbers } from './grading';
 import type { Draw } from './types';
 
 /* =====================================================================
@@ -762,4 +763,229 @@ export function runDeepAnalytics(draws: Draw[], options: { crowdEra?: EraFilter;
     randomness: analyzeRandomnessDiagnostics(draws, options.includeBonus ?? false),
     crowd: analyzeCrowdDilution(draws, options.crowdEra ?? 'all'),
   };
+}
+
+/* =====================================================================
+ * 순서통계량 다변량 무작위성 검정 (Coronel-Brizio 형식)
+ * 각 회차의 오름차순 본번호 Y(1)<…<Y(6) 평균 벡터가 이론 평균 μ_i = i(N+1)/(k+1) = 46i/7 와
+ * 같은지 본다. 공분산 V 의 역행렬은 V⁻¹ = (28/897)·T 이며, T 는 대각 2(양 끝 1)·비대각 −1 인
+ * 3중대각 행렬이다 (N=45, k=6 의 정확한 공분산을 열거로 계산해 확인함, tests/notebookUpgrades.test.ts 참고).
+ * M = n·dᵀV⁻¹d = (28n/897)(d₁² + Σ(dᵢ₊₁−dᵢ)² + d₆²) 는 귀무가설에서 근사적으로 χ²(6) 을 따른다.
+ * ===================================================================== */
+
+/** 로또 6/45 순서통계량의 이론 평균 μ_i = i·(N+1)/(k+1), N=45, k=6 */
+export const ORDER_STAT_THEORY_MEAN: number[] = Array.from({ length: PICK_COUNT }, (_, i) => ((i + 1) * (NUM_MAX + 1)) / (PICK_COUNT + 1));
+
+/** V⁻¹ = c·T 에서 쓰는 상수 c = 28/897 */
+export const ORDER_STAT_CONSTANT = 28 / 897;
+
+export interface OrderStatTest {
+  /** 검정에 쓴 회차 수 */
+  n: number;
+  /** 검정 통계량 M */
+  statistic: number;
+  /** 자유도 (위치 수 k = 6) */
+  df: number;
+  /** 귀무가설(균등 무작위) 아래 χ²(6) 상측 p-value */
+  pValue: number;
+  /** 위치별(1~6번째 공) 실측 평균 */
+  meanByPosition: number[];
+  /** 위치별 이론 평균 */
+  theoryByPosition: number[];
+  /** 위치별 편차 d_i = 실측 − 이론 */
+  deviationByPosition: number[];
+  verdict: string;
+}
+
+/**
+ * 순서통계량 다변량 검정. 회차가 없으면 M = 0, p = 1 을 돌려준다.
+ * 같은 p-value 를 얻으려면 검정 표본은 독립 시행 추첨이어야 한다는 가정이 필요하다.
+ */
+/** 위치별 평균(길이 6)과 표본 수 n 으로 M 과 p-value 를 계산한다. 평균이 이론값과 같으면 M = 0, p = 1. */
+export function orderStatisticFromMeans(
+  meanByPosition: number[],
+  n: number,
+): { statistic: number; df: number; pValue: number; deviationByPosition: number[] } {
+  const deviationByPosition = meanByPosition.map((m, i) => m - ORDER_STAT_THEORY_MEAN[i]);
+  const d = deviationByPosition;
+  let quad = d[0] * d[0] + d[PICK_COUNT - 1] * d[PICK_COUNT - 1];
+  for (let i = 0; i < PICK_COUNT - 1; i++) quad += (d[i + 1] - d[i]) ** 2;
+  const statistic = n * ORDER_STAT_CONSTANT * quad;
+  const df = PICK_COUNT;
+  const pValue = n > 0 ? gammaQ(df / 2, statistic / 2) : 1;
+  return { statistic, df, pValue, deviationByPosition };
+}
+
+export function computeOrderStatisticTest(draws: Draw[]): OrderStatTest {
+  const sorted = draws
+    .map((d) => [...d.numbers].sort((a, b) => a - b))
+    .filter((v) => v.length === PICK_COUNT);
+  const n = sorted.length;
+  const sums = new Array<number>(PICK_COUNT).fill(0);
+  for (const v of sorted) for (let i = 0; i < PICK_COUNT; i++) sums[i] += v[i];
+  const meanByPosition = sums.map((s) => (n > 0 ? s / n : 0));
+  const { statistic, df, pValue, deviationByPosition } = orderStatisticFromMeans(meanByPosition, n);
+  const verdict =
+    pValue >= 0.05
+      ? '순서통계량 평균이 이론 기대치와 유의하게 다르지 않습니다 (p ≥ 0.05). 균등 무작위 추첨과 양립합니다.'
+      : '순서통계량 평균이 이론 기대치에서 유의하게 벗어났습니다 (p < 0.05). 다중 검정과 표본 수를 함께 고려해 신중히 해석하세요.';
+  return { n, statistic, df, pValue, meanByPosition, theoryByPosition: [...ORDER_STAT_THEORY_MEAN], deviationByPosition, verdict };
+}
+
+/* =====================================================================
+ * 당첨금 희석 이상치 탐색기 (Y_proxy Z-Score)
+ * Y_proxy = 1등 당첨자 수 ÷ 판매 장수. 판매 장수는 회차별 게임 가격(1~87회 2,000원, 88회~ 1,000원)으로 나눈다.
+ * (기존 crowdForDraw 와 같은 기준이며, 1000원 고정 나눗셈은 1~87회에서 판매 장수를 두 배로 잡는 오류가 된다.)
+ * ===================================================================== */
+
+export const DILUTION_Z_THRESHOLD = 2.5;
+
+export interface DilutionRow {
+  round: number;
+  yProxy: number;
+  z: number;
+  firstWinners: number;
+  totalSales: number;
+  firstPrize: number | null;
+  birthdayCount: number;
+  ac: number;
+  antiCrowdScore: number;
+}
+
+export interface DilutionGroupProfile {
+  count: number;
+  avgBirthday: number;
+  avgAc: number;
+  avgAntiCrowd: number;
+  /** 1등 1인당 당첨금 평균 (당첨금이 기록된 회차만) */
+  avgFirstPrize: number | null;
+}
+
+export interface DilutionOutlierResult {
+  /** Y_proxy 를 계산할 수 있었던 회차 수 */
+  eligible: number;
+  mean: number;
+  sd: number;
+  threshold: number;
+  /** Z > threshold 인 회차 (Z 내림차순) */
+  outliers: DilutionRow[];
+  /** 1등 1명이 전부 가져간 회차 (독식) */
+  solo: DilutionRow[];
+  groups: {
+    outlier: DilutionGroupProfile;
+    rest: DilutionGroupProfile;
+    solo: DilutionGroupProfile;
+  };
+}
+
+function profileOf(rows: { birthdayCount: number; ac: number; antiCrowdScore: number; firstPrize: number | null }[]): DilutionGroupProfile {
+  const count = rows.length;
+  if (count === 0) return { count: 0, avgBirthday: 0, avgAc: 0, avgAntiCrowd: 0, avgFirstPrize: null };
+  const mean = (f: (r: (typeof rows)[number]) => number) => rows.reduce((a, r) => a + f(r), 0) / count;
+  const prizes = rows.map((r) => r.firstPrize).filter((v): v is number => v !== null);
+  return {
+    count,
+    avgBirthday: mean((r) => r.birthdayCount),
+    avgAc: mean((r) => r.ac),
+    avgAntiCrowd: mean((r) => r.antiCrowdScore),
+    avgFirstPrize: prizes.length ? prizes.reduce((a, b) => a + b, 0) / prizes.length : null,
+  };
+}
+
+/**
+ * 판매 금액과 1등 당첨자 수가 모두 있는 회차에서 Y_proxy 의 Z-Score 를 구하고,
+ * Z > 2.5 인 이상치와 1등 독식 회차의 특성(생일 번호 수, AC, Anti-Crowd 점수, 1인당 1등 당첨금)을 비교한다.
+ */
+export function computeDilutionOutliers(draws: Draw[]): DilutionOutlierResult {
+  const sortedDraws = [...draws].sort((a, b) => a.round - b.round);
+  const prevNumbers = new Map<number, number[]>();
+  for (let i = 1; i < sortedDraws.length; i++) prevNumbers.set(sortedDraws[i].round, sortedDraws[i - 1].numbers);
+
+  const base = sortedDraws.flatMap((d) => {
+    if (d.totalSales === null || d.totalSales <= 0) return [];
+    const firstWinners = d.winners[0];
+    if (firstWinners === null) return [];
+    const tickets = d.totalSales / ticketPriceForRound(d.round);
+    if (!(tickets > 0)) return [];
+    const nums = [...d.numbers].sort((a, b) => a - b);
+    const prize = d.winAmounts[0];
+    return [
+      {
+        round: d.round,
+        yProxy: firstWinners / tickets,
+        firstWinners,
+        totalSales: d.totalSales,
+        firstPrize: prize === null || prize === undefined ? null : prize,
+        birthdayCount: nums.filter((n) => n <= 31).length,
+        ac: acValue(nums),
+        antiCrowdScore: scoreAntiCrowd(nums, prevNumbers.get(d.round) ?? null).score,
+      },
+    ];
+  });
+
+  const eligible = base.length;
+  const mean = eligible > 0 ? base.reduce((a, r) => a + r.yProxy, 0) / eligible : 0;
+  const sd = eligible > 1 ? Math.sqrt(base.reduce((a, r) => a + (r.yProxy - mean) ** 2, 0) / (eligible - 1)) : 0;
+  const withZ: DilutionRow[] = base.map((r) => ({ ...r, z: sd > 0 ? (r.yProxy - mean) / sd : 0 }));
+
+  const outliers = withZ.filter((r) => r.z > DILUTION_Z_THRESHOLD).sort((a, b) => b.z - a.z);
+  const solo = withZ.filter((r) => r.firstWinners === 1).sort((a, b) => a.round - b.round);
+  const outlierRounds = new Set(outliers.map((r) => r.round));
+  const rest = withZ.filter((r) => !outlierRounds.has(r.round));
+
+  return {
+    eligible,
+    mean,
+    sd,
+    threshold: DILUTION_Z_THRESHOLD,
+    outliers,
+    solo,
+    groups: { outlier: profileOf(outliers), rest: profileOf(rest), solo: profileOf(solo) },
+  };
+}
+
+/* =====================================================================
+ * 내 번호 이력 조회 (1~5등 일치 이력)
+ * ===================================================================== */
+
+export interface CombinationHistoryHit {
+  round: number;
+  /** 등수 0 = 낙첨 (최고 일치 회차 목록에서만 쓰인다) */
+  rank: 0 | 1 | 2 | 3 | 4 | 5;
+  matches: number;
+  bonusHit: boolean;
+}
+
+export interface CombinationHistory {
+  numbers: number[];
+  totalDraws: number;
+  /** 등수별 역대 횟수. index 1~5 = 1~5등 (index 0 은 낙첨이라 세지 않는다) */
+  rankCounts: number[];
+  /** 역대 최고 일치 개수 (0~6) */
+  bestMatches: number;
+  /** 최고 일치 회차 목록 (최신 회차 먼저, 최대 20개). 최고 일치가 2개면 2개 일치 회차가 모두 들어간다. */
+  bestRounds: CombinationHistoryHit[];
+  /** 1~5등에 한 번이라도 든 회차 (최신 회차 먼저) */
+  hits: CombinationHistoryHit[];
+}
+
+/** 입력 6개 조합이 역대 회차와 몇 개 맞았는지, 1~5등 이력을 센다. 번호는 1~45 의 서로 다른 6개여야 한다. */
+export function inspectCombinationHistory(numbers: number[], draws: Draw[]): CombinationHistory {
+  const nums = [...numbers].sort((a, b) => a - b);
+  if (nums.length !== PICK_COUNT || new Set(nums).size !== PICK_COUNT || nums.some((n) => n < NUM_MIN || n > NUM_MAX)) {
+    throw new Error('번호는 1~45 사이의 서로 다른 6개여야 합니다.');
+  }
+  const rankCounts = new Array<number>(6).fill(0);
+  let bestMatches = 0;
+  const graded: CombinationHistoryHit[] = [];
+  const sorted = [...draws].sort((a, b) => b.round - a.round);
+  for (const d of sorted) {
+    const g = gradeNumbers(nums, { numbers: d.numbers, bonus: d.bonus });
+    if (g.matches > bestMatches) bestMatches = g.matches;
+    graded.push({ round: d.round, rank: g.rank, matches: g.matches, bonusHit: g.bonusHit });
+    if (g.rank >= 1) rankCounts[g.rank] += 1;
+  }
+  const hits = graded.filter((h) => h.rank >= 1);
+  const bestRounds = bestMatches === 0 ? [] : graded.filter((h) => h.matches === bestMatches).slice(0, 20);
+  return { numbers: nums, totalDraws: draws.length, rankCounts, bestMatches, bestRounds, hits };
 }

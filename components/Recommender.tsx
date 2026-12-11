@@ -40,6 +40,12 @@ import {
 } from '@/lib/lotto/share';
 import { gamesToText, gamesToXlsxBlob, textBlob, type ExportGameRow } from '@/lib/lotto/export';
 import { scoreAntiCrowd } from '@/lib/lotto/deepAnalytics';
+import { buildPickProof, type PickProof } from '@/lib/lotto/proof';
+import { buildExtractionExplanation, explainGame } from '@/lib/lotto/extractionExplain';
+import { estimateFilteredSpace, spaceFiltersFrom } from '@/lib/lotto/spaceEstimator';
+import { getSalesCountdownKst } from '@/lib/lotto/countdown';
+import { ExtractionExplainModal } from './ExtractionExplainModal';
+import { SpaceExplorerBar } from './SpaceExplorerBar';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
@@ -337,6 +343,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   /* 결과 */
   /* 결과는 슬롯 위치(용지 × A~E)를 그대로 유지한다. 빈 슬롯은 null 로 남고 뒤 게임을 당기지 않는다. */
   const [slotSlips, setSlotSlips] = useState<Slip<ShownGame>[] | null>(null);
+  const [generatedAt, setGeneratedAt] = useState<Date | null>(null);
+  const [explainOpen, setExplainOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState<Set<number>>(new Set());
   const results = useMemo<ShownGame[] | null>(() => {
     if (!slotSlips) return null;
     const flat = flattenActiveGames(slotSlips);
@@ -368,6 +377,36 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const target = latestRound + 1;
   /** Anti-Crowd 점수 계산에 쓰는 직전 회차 번호 (최신 회차 기준) */
   const latestNumbers = draws.length ? draws[draws.length - 1].numbers : [];
+  // 무결성 코드: 생성 시각 + 대상 회차 + 현재 표시 중인 조합으로 계산한다. 조합을 고치면 코드도 바뀐다.
+  const proof = useMemo<PickProof | null>(
+    () => (results && generatedAt ? buildPickProof({ round: target, games: results.map((g) => g.numbers), createdAt: generatedAt }) : null),
+    [results, generatedAt, target],
+  );
+  const generatedBeforeDraw = useMemo(() => (generatedAt ? getSalesCountdownKst(generatedAt).status === 'open' : false), [generatedAt]);
+  const avgRarity = useMemo(
+    () => (results && results.length ? results.reduce((sum, g) => sum + scoreAntiCrowd(g.numbers, latestNumbers).score, 0) / results.length : null),
+    [results, latestNumbers],
+  );
+  const spaceEstimate = useMemo(() => {
+    try {
+      return estimateFilteredSpace(fixed, excluded, spaceFiltersFrom(engine === 'manual' ? filters : null, antiCrowdOn ? ANTI_CROWD_MIN : null), { latestNumbers });
+    } catch {
+      return null;
+    }
+  }, [fixed, excluded, engine, filters, antiCrowdOn, latestNumbers]);
+  const withProofLine = (text: string) => (proof ? `${text}\n무결성 코드 ${proof.code} (${proof.createdAtKst})` : text);
+  function toggleNote(i: number) {
+    setNoteOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  }
+  function noteLines(g: ShownGame): string[] {
+    const e = explainGame({ numbers: g.numbers, slotLabel: g.slotLabel, roleLabel: g.roleLabel, origin: g.origin }, latestNumbers);
+    return [e.role, e.structure, e.rarity];
+  }
   const purchaseTarget = purchaseRound ?? target;
   const registeredKeys = useMemo(() => registeredGameKeys(tickets, purchaseTarget), [tickets, purchaseTarget]);
   const roundOptions = useMemo(
@@ -598,6 +637,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
           setResultAdaptive(mode === 'D' || applyAdaptive);
         }
         setSlotSlips(groupIntoSlips(shown));
+        setGeneratedAt(new Date());
+        setNoteOpen(new Set());
         setUndoState(null);
         setResultEngine(next);
         setEngine(next);
@@ -645,9 +686,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     if (!results) return;
     const text =
       kind === 'memo'
-        ? formatReceiptMemo(target, resultMode, slipsAsNumbers(results))
+        ? withProofLine(formatReceiptMemo(target, resultMode, slipsAsNumbers(results)))
         : kind === 'kakao'
-          ? formatReceiptKakao(target, resultMode, slipsAsNumbers(results))
+          ? withProofLine(formatReceiptKakao(target, resultMode, slipsAsNumbers(results)))
           : buildShareUrl(window.location.origin, window.location.pathname, { round: target, mode: resultMode, games: allNumbers });
     const ok = await copyText(text);
     notify(ok ? (kind === 'link' ? '공유 링크를 복사했습니다.' : '클립보드에 복사했습니다.') : '복사에 실패했습니다.');
@@ -656,7 +697,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   /** 카카오톡 공유: 모바일은 OS 공유 시트, 그 밖에는 클립보드 복사 */
   async function onShareKakao() {
     if (!results) return;
-    const text = formatReceiptKakao(target, resultMode, slipsAsNumbers(results));
+    const text = withProofLine(formatReceiptKakao(target, resultMode, slipsAsNumbers(results)));
     const outcome = await shareTextOrCopy(text, `로또 ${target}회 추천 번호`);
     if (outcome === 'copied') notify('공유 기능이 없어 클립보드에 복사했습니다.');
     if (outcome === 'failed') notify('공유하지 못했습니다. 브라우저 권한을 확인해 주세요.');
@@ -838,6 +879,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               ))}
             </div>
           )}
+
+          <SpaceExplorerBar estimate={spaceEstimate} />
 
           <label className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800">
             <input type="checkbox" checked={antiCrowdOn} onChange={(e) => setAntiCrowdOn(e.target.checked)} />
@@ -1056,6 +1099,25 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         />
       )}
 
+      {explainOpen && results && (
+        <ExtractionExplainModal
+          open
+          onClose={() => setExplainOpen(false)}
+          proof={proof}
+          stages={buildExtractionExplanation({
+            mode: resultEngine,
+            plan: resultEngine === 'auto' ? plan : null,
+            draws,
+            games: results.map((g) => ({ numbers: g.numbers, slotLabel: g.slotLabel, roleLabel: g.roleLabel, origin: g.origin })),
+            fixed,
+            excluded,
+            minAntiCrowd: antiCrowdOn ? ANTI_CROWD_MIN : null,
+            proof,
+            targetRound: target,
+          })}
+        />
+      )}
+
       {/* 3. 결과 */}
       {(results || undoState) && (
         <Card
@@ -1091,6 +1153,21 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             <p className="mb-3 text-xs text-emerald-800">
               ✓ 누적 학습 보정 적용됨 · {resultEngine === 'auto' ? '자율 분석 계획에 반영' : '수동 설정'}
             </p>
+          )}
+
+          {avgRarity !== null && proof && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
+              <span>1~{latestRound.toLocaleString('ko-KR')}회 실측 데이터 반영</span>
+              <span aria-hidden="true">·</span>
+              <span>평균 희소 점수 {avgRarity.toFixed(0)}점</span>
+              <span aria-hidden="true">·</span>
+              <span>{generatedBeforeDraw ? '추첨 전 생성 기록 완료' : '생성 기록 완료 (추첨 이후 생성)'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{proof.code}</span>
+              <Button className="ml-auto" onClick={() => setExplainOpen(true)}>
+                어떻게 추출됐나요?
+              </Button>
+            </div>
           )}
 
           {undoState && (
@@ -1306,6 +1383,21 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                               합 {m.sum} · 홀{m.odd}:짝{m.even} · 저{m.low}:고{m.high} · AC {m.ac} · 연번 {m.consecutive}쌍
                             </p>
                             {g.rationale && <p className="mt-1 text-xs text-slate-500">근거: {g.rationale}</p>}
+                            <button
+                              type="button"
+                              aria-expanded={noteOpen.has(i)}
+                              onClick={() => toggleNote(i)}
+                              className="mt-1 min-h-[44px] text-xs font-semibold text-blue-700 underline decoration-dotted underline-offset-4"
+                            >
+                              [근거] {noteOpen.has(i) ? '접기' : '보기'}
+                            </button>
+                            {noteOpen.has(i) && (
+                              <ul className="mt-1 space-y-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-700">
+                                {noteLines(g).map((line) => (
+                                  <li key={line}>{line}</li>
+                                ))}
+                              </ul>
+                            )}
                             {g.violations.length > 0 && (
                               <p className="mt-1 text-xs font-semibold text-rose-600">
                                 max_iter 안에 조건을 만족하지 못해 위반이 가장 적은 조합입니다: {g.violations.join(', ')}
@@ -1326,6 +1418,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             })}
           </div>
 
+          {proof && (
+            <p className="mt-3 text-xs text-slate-500">
+              무결성 코드 <span className="font-mono font-semibold text-slate-700">{proof.code}</span> · 생성 {proof.createdAtKst} · 조합을 고치면 코드도 달라집니다.
+            </p>
+          )}
           <p className="mt-3 text-xs text-slate-500">
             로또는 매 회차 독립 추첨입니다. 이 결과는 통계 조건을 맞춘 참고용 조합이며 당첨을 보장하지 않습니다.
           </p>

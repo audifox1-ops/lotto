@@ -31,6 +31,7 @@ import type { Draw } from '@/lib/lotto/types';
 import { useData } from './DataProvider';
 import { Badge, BallRow, Card, InfoTooltip, Stat } from './ui';
 import { termHelp } from '@/lib/manual/content';
+import { CombinationDiagnosticCard, DilutionExplorerCard, OrderStatCard } from './NotebookPanels';
 
 export type DeepView = 'structure' | 'randomness' | 'dilution';
 
@@ -304,6 +305,7 @@ function RandomnessView({ draws }: { draws: Draw[] }) {
 
   return (
     <div className="space-y-4">
+      <OrderStatCard draws={draws} />
       <Card
         title={
           <>
@@ -621,6 +623,8 @@ function DilutionView({ draws }: { draws: Draw[] }) {
           </Note>
         </div>
       </Card>
+      <DilutionExplorerCard draws={draws} />
+      <CombinationDiagnosticCard draws={draws} />
     </div>
   );
 }

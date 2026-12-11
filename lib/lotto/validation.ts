@@ -1,5 +1,6 @@
 import { computeAdaptiveProfile } from './adaptive';
 import { DEFAULT_MAX_ITER, NUM_MAX, PICK_COUNT } from './constants';
+import { lnGamma } from './deepAnalytics';
 import { gradeNumbers } from './grading';
 import { analyzeRound, coldSetBefore, type RoundEntry } from './postmortem';
 import { DEFAULT_PARAMS, defaultFilters, generateGames, randomCombination, transitionMatrix } from './recommender';
@@ -31,6 +32,8 @@ export interface ModeBacktest {
   relaxedRate: number;
   /** 생성된 번호 분포의 정규화 엔트로피 (0~1). 높을수록 다양하게 고른 것 */
   entropy: number;
+  /** 게임별 최고 적중 개수 표본 (회차 × 게임 수). Welch 검정에 쓴다. runBacktest 가 채운다. */
+  matchSamples?: number[];
 }
 
 export interface MarkovIntegrity {
@@ -176,6 +179,7 @@ export function runBacktest(
   const acc = new Map<BacktestLabel, Accumulator>(labels.map((l) => [l, newAccumulator()]));
   const rng: Rng = createRng(seed);
   const logs: RoundDiagnosis[] = [];
+  const samples = new Map<BacktestLabel, number[]>(labels.map((l) => [l, [] as number[]]));
   let leakageFree = true;
 
   for (const ti of targetIndices) {
@@ -218,6 +222,7 @@ export function runBacktest(
     perTarget.set('무작위', randomMatches);
 
     for (const label of labels) {
+      samples.get(label)!.push(...(perTarget.get(label) ?? []));
       const best = Math.max(...(perTarget.get(label) ?? [0]));
       acc.get(label)!.bestMatchDist[best] += 1;
     }
@@ -236,6 +241,7 @@ export function runBacktest(
       bestMatchDist: a.bestMatchDist,
       relaxedRate: a.games && label !== '무작위' ? (a.relaxed / a.games) * 100 : 0,
       entropy: entropyOf(a.freq),
+      matchSamples: samples.get(label)!,
     };
   });
 
@@ -248,4 +254,115 @@ export function runBacktest(
     markov: checkMarkovIntegrity(draws),
     leakageFree,
   };
+}
+
+/* =====================================================================
+ * Welch's t-test (분산이 다른 두 표본의 평균 차이 검정)
+ * t 분포 양측 p-value 는 정규화 불완전 베타 함수 I_x(a, b) 로 구한다 (Lentz 연분수).
+ * ===================================================================== */
+
+/** 베타 연분수 (Numerical Recipes betacf 와 같은 방식, Lentz 알고리즘) */
+function betaContinuedFraction(a: number, b: number, x: number): number {
+  const MAX_ITER = 300;
+  const EPS = 3e-14;
+  const FPMIN = 1e-300;
+  const qab = a + b;
+  const qap = a + 1;
+  const qam = a - 1;
+  let c = 1;
+  let d = 1 - (qab * x) / qap;
+  if (Math.abs(d) < FPMIN) d = FPMIN;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= MAX_ITER; m++) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    c = 1 + aa / c;
+    if (Math.abs(c) < FPMIN) c = FPMIN;
+    d = 1 / d;
+    h *= d * c;
+    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    c = 1 + aa / c;
+    if (Math.abs(c) < FPMIN) c = FPMIN;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < EPS) break;
+  }
+  return h;
+}
+
+/** 정규화 불완전 베타 I_x(a, b). 0 ≤ x ≤ 1. */
+export function regularizedIncompleteBeta(x: number, a: number, b: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(lnGamma(a + b) - lnGamma(a) - lnGamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  if (x < (a + 1) / (a + b + 2)) return (front * betaContinuedFraction(a, b, x)) / a;
+  return 1 - (front * betaContinuedFraction(b, a, 1 - x)) / b;
+}
+
+/** Student-t 분포의 양측 p-value. df > 0. */
+export function studentTTwoSidedP(t: number, df: number): number {
+  if (Number.isNaN(t) || !(df > 0)) return Number.NaN;
+  if (!Number.isFinite(t)) return 0;
+  const x = df / (df + t * t);
+  return Math.min(1, Math.max(0, regularizedIncompleteBeta(x, df / 2, 0.5)));
+}
+
+export interface WelchResult {
+  nA: number;
+  nB: number;
+  meanA: number;
+  meanB: number;
+  /** meanA − meanB */
+  diff: number;
+  t: number;
+  /** Welch–Satterthwaite 자유도 */
+  df: number;
+  /** 양측 p-value */
+  pValue: number;
+  /** p < 0.05 */
+  significant: boolean;
+}
+
+function meanAndVar(v: number[]): { mean: number; variance: number } {
+  const n = v.length;
+  const mean = v.reduce((a, b) => a + b, 0) / n;
+  const variance = v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1);
+  return { mean, variance };
+}
+
+/**
+ * 두 표본 평균이 같은지 Welch's t-test 로 본다 (분산 동일 가정 없음).
+ * 각 집단은 최소 2개 표본이 필요하다. 둘 다 분산이 0이면 평균이 같을 때 p = 1, 다르면 p = 0 이다.
+ */
+export function computeWelchTTest(sampleA: number[], sampleB: number[]): WelchResult {
+  if (sampleA.length < 2 || sampleB.length < 2) {
+    throw new Error('Welch 검정에는 각 집단 최소 2개 표본이 필요합니다.');
+  }
+  const nA = sampleA.length;
+  const nB = sampleB.length;
+  const a = meanAndVar(sampleA);
+  const b = meanAndVar(sampleB);
+  const diff = a.mean - b.mean;
+  const vA = a.variance / nA;
+  const vB = b.variance / nB;
+  const se2 = vA + vB;
+  let t: number;
+  let df: number;
+  let pValue: number;
+  if (se2 === 0) {
+    t = diff === 0 ? 0 : Math.sign(diff) * Infinity;
+    df = nA + nB - 2;
+    pValue = diff === 0 ? 1 : 0;
+  } else {
+    t = diff / Math.sqrt(se2);
+    df = (se2 * se2) / ((vA * vA) / (nA - 1) + (vB * vB) / (nB - 1));
+    pValue = studentTTwoSidedP(t, df);
+  }
+  return { nA, nB, meanA: a.mean, meanB: b.mean, diff, t, df, pValue, significant: pValue < 0.05 };
 }

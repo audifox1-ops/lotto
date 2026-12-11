@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { runBacktest, type BacktestReport } from '@/lib/lotto/validation';
+import { computeWelchTTest, runBacktest, type BacktestReport } from '@/lib/lotto/validation';
 import { errorMessage, useData } from './DataProvider';
 import { Badge, Button, Card, ErrorText, InfoTooltip, SectionHeader, Stat } from './ui';
 import { termHelp } from '@/lib/manual/content';
@@ -21,6 +21,21 @@ const SERIES_COLORS: Record<string, string> = {
 function pct(n: number, total: number): string {
   return total ? `${((n / total) * 100).toFixed(1)}%` : '-';
 }
+
+const THEORY_AVG_MATCHES = (6 * 6) / 45;
+
+/** 6개를 고른 1게임이 정확히 k개 맞출 확률 (초기하분포) */
+function exactMatchProbability(k: number): number {
+  const comb = (n: number, r: number) => {
+    if (r < 0 || r > n) return 0;
+    let c = 1;
+    for (let i = 1; i <= r; i++) c = (c * (n - r + i)) / i;
+    return c;
+  };
+  return (comb(6, k) * comb(39, 6 - k)) / comb(45, 6);
+}
+
+const THEORY_P3_PLUS = [3, 4, 5, 6].reduce((sum, k) => sum + exactMatchProbability(k), 0);
 
 export function Lab() {
   const { draws } = useData();
@@ -189,6 +204,60 @@ export function Lab() {
             </div>
             <p className="mt-2 text-xs text-slate-500">
               5등 이상(3개 이상 적중) 건수 비율: {report.modes.map((m) => `${m.label === '무작위' ? '무작위' : m.label} ${pct(m.rankCounts.slice(1).reduce((a, b) => a + b, 0), m.games)}`).join(' · ')}
+            </p>
+          </Card>
+
+          <Card title="이론 기준선 · Welch 검정 (무작위 대조군 대비)">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Stat label="이론 평균 적중 번호 (6×6/45)" value={THEORY_AVG_MATCHES.toFixed(2)} hint="균등 무작위 1게임의 기대값" />
+              <Stat label="이론 3개 이상 적중 확률" value={`${(THEORY_P3_PLUS * 100).toFixed(3)}%`} hint="초기하분포로 정확히 계산" />
+              <Stat label="이론 엔트로피 (정규화)" value="1.0000" hint="균등 분포일 때의 최댓값" />
+            </div>
+            {random && (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-3">모드</th>
+                      <th className="py-2 pr-3">표본 수</th>
+                      <th className="py-2 pr-3">평균 차 (모드 − 무작위)</th>
+                      <th className="py-2 pr-3">t</th>
+                      <th className="py-2 pr-3">자유도</th>
+                      <th className="py-2 pr-3">p-value (양측)</th>
+                      <th className="py-2 pr-3">판정</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.modes
+                      .filter((m) => m.label !== '무작위')
+                      .map((m) => {
+                        const ok = (m.matchSamples?.length ?? 0) >= 2 && (random.matchSamples?.length ?? 0) >= 2;
+                        const w = ok ? computeWelchTTest(m.matchSamples!, random.matchSamples!) : null;
+                        return (
+                          <tr key={m.label} className="border-b border-slate-100 tabular-nums">
+                            <td className="py-2 pr-3 font-semibold">모드 {m.label}</td>
+                            <td className="py-2 pr-3">{(m.matchSamples?.length ?? 0).toLocaleString('ko-KR')}</td>
+                            <td className="py-2 pr-3">{w ? (w.diff >= 0 ? '+' : '') + w.diff.toFixed(4) : '-'}</td>
+                            <td className="py-2 pr-3">{w ? w.t.toFixed(2) : '-'}</td>
+                            <td className="py-2 pr-3">{w ? w.df.toFixed(1) : '-'}</td>
+                            <td className="py-2 pr-3">{w ? (w.pValue < 0.0001 ? '< 0.0001' : w.pValue.toFixed(4)) : '-'}</td>
+                            <td className="py-2 pr-3">
+                              {w ? (
+                                <Badge tone={w.significant ? 'amber' : 'slate'}>{w.significant ? '무작위와 차이 있음 (p<0.05)' : '무작위와 차이 없음'}</Badge>
+                              ) : (
+                                <span className="text-slate-500">표본 부족</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-slate-500">
+              Welch 검정은 분산이 다른 두 표본의 평균 차이를 봅니다. 모드를 여러 개 동시에 비교하므로 p 값은 참고용이며 다중 비교 보정은 하지 않았습니다.
+              p 값이 0.05 보다 크다는 것은 “차이가 없다”는 증명이 아니라 “이 표본으로는 차이를 확인하지 못했다”는 뜻입니다.
             </p>
           </Card>
 

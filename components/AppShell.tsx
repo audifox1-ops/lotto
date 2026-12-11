@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { WelcomeLanding } from './WelcomeLanding';
+import { getSalesCountdownKst } from '@/lib/lotto/countdown';
+import { WELCOME_DISMISSED_KEY, shouldShowWelcome } from '@/lib/lotto/welcome';
 import { Button, Card, ErrorText, BallRow, TrustBadge } from './ui';
 import { Dashboard } from './Dashboard';
 import { Recommender, type RecommenderSeed } from './Recommender';
@@ -98,7 +101,38 @@ export function AppShell() {
   const [manualSession, setManualSession] = useState<{ id: number; chapter?: ManualChapterKey }>({ id: 0 });
   const [reopenToken, setReopenToken] = useState(0);
   const [seed, setSeed] = useState<RecommenderSeed | null>(null);
+  // 소개 화면: 마운트 뒤에 결정한다. 결정 전(pending)에는 본문을 그리지 않아 서버 렌더와 어긋나지 않는다.
+  const [welcome, setWelcome] = useState<'pending' | 'show' | 'hide'>('pending');
+  const [countdownLabel, setCountdownLabel] = useState<string | null>(null);
   const plan = getActivePlanStatus();
+
+  useEffect(() => {
+    let dismissed = false;
+    try {
+      dismissed = window.localStorage.getItem(WELCOME_DISMISSED_KEY) === '1';
+    } catch {
+      dismissed = false;
+    }
+    setWelcome(shouldShowWelcome({ dismissed, search: window.location.search }) ? 'show' : 'hide');
+  }, []);
+
+  useEffect(() => {
+    const tick = () => setCountdownLabel(getSalesCountdownKst(new Date()).label);
+    tick();
+    const id = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  function dismissWelcome(remember: boolean) {
+    if (remember) {
+      try {
+        window.localStorage.setItem(WELCOME_DISMISSED_KEY, '1');
+      } catch {
+        // 저장이 막힌 환경이면 다음 방문에 소개 화면이 다시 보일 뿐이다.
+      }
+    }
+    setWelcome('hide');
+  }
 
   const closeManual = useCallback(() => setManualOpen(false), []);
 
@@ -108,6 +142,7 @@ export function AppShell() {
   }, []);
 
   function navigate(screen: ScreenKey) {
+    setWelcome('hide');
     setTab(screen);
     setManualOpen(false);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -155,10 +190,25 @@ export function AppShell() {
                 베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
               </span>
             )}
+            {countdownLabel && (
+              <span
+                aria-live="polite"
+                className="inline-flex items-center rounded-full bg-amber-300/20 px-3 py-1 font-semibold text-amber-100 ring-1 ring-inset ring-amber-200/40"
+              >
+                {countdownLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setWelcome('show')}
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-white/10 px-3 py-2 text-sm font-semibold text-white ring-1 ring-inset ring-white/25 transition hover:bg-white/20"
+            >
+              앱 소개
+            </button>
             <button
               type="button"
               onClick={() => openManual()}
-              className="inline-flex items-center rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
             >
               사용 가이드
             </button>
@@ -168,9 +218,29 @@ export function AppShell() {
       </header>
       <IosStorageNotice onOpenInstallGuide={() => openManual('faq')} />
 
-      {data.status === 'loading' && <p className="py-10 text-center text-slate-500">데이터를 불러오는 중입니다…</p>}
+      {welcome === 'show' && (
+        <WelcomeLanding
+          latestRound={data.status === 'ready' ? data.latestRound : null}
+          dataReady={data.status === 'ready'}
+          isBetaFreeOpen={plan.isBetaFreeOpen}
+          onStartRecommend={(remember) => {
+            dismissWelcome(remember);
+            setTab('reco');
+          }}
+          onOpenDashboard={(remember) => {
+            dismissWelcome(remember);
+            setTab('dash');
+          }}
+          onOpenGuide={(remember) => {
+            dismissWelcome(remember);
+            openManual();
+          }}
+        />
+      )}
 
-      {data.status === 'error' && (
+      {welcome === 'hide' && data.status === 'loading' && <p className="py-10 text-center text-slate-500">데이터를 불러오는 중입니다…</p>}
+
+      {welcome === 'hide' && data.status === 'error' && (
         <Card title="데이터를 불러오지 못했습니다">
           <div className="space-y-3">
             <ErrorText>{data.error}</ErrorText>
@@ -179,7 +249,7 @@ export function AppShell() {
         </Card>
       )}
 
-      {data.status === 'ready' && (
+      {welcome === 'hide' && data.status === 'ready' && (
         <div className="space-y-4">
           <SharedBanner
             onDiagnose={() => {
@@ -242,7 +312,7 @@ export function AppShell() {
         </p>
       </footer>
 
-      {data.status === 'ready' && (
+      {welcome === 'hide' && data.status === 'ready' && (
         <nav
           aria-label="하단 주요 메뉴"
           className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden"
