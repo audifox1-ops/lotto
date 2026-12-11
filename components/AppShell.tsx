@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { IntroSplash } from './IntroSplash';
 import { getSalesCountdownKst } from '@/lib/lotto/countdown';
-import { readIntroSkip, shouldShowIntro } from '@/lib/lotto/intro';
+import { shouldShowIntro } from '@/lib/lotto/intro';
 import { Button, Card, ErrorText, BallRow, TrustBadge } from './ui';
 import { Dashboard } from './Dashboard';
 import { Recommender, type RecommenderSeed } from './Recommender';
@@ -100,19 +100,14 @@ export function AppShell() {
   // 매뉴얼을 열 때마다 key 를 바꿔 다시 마운트하면, 요청한 장(chapter)으로 항상 열린다.
   const [manualSession, setManualSession] = useState<{ id: number; chapter?: ManualChapterKey }>({ id: 0 });
   const [seed, setSeed] = useState<RecommenderSeed | null>(null);
-  // 인트로: 마운트 뒤에 결정한다. 결정 전(pending)에는 본문을 그리지 않아 서버 렌더와 어긋나지 않는다.
-  const [intro, setIntro] = useState<'pending' | 'show' | 'hide'>('pending');
+  // 인트로: 기본은 숨김이다. 본 화면을 바로 보여 주고, 로고나 [인트로 다시 보기]를 눌렀을 때만 재생한다.
+  const [intro, setIntro] = useState<'show' | 'hide'>('hide');
   const [countdownLabel, setCountdownLabel] = useState<string | null>(null);
   const plan = getActivePlanStatus();
 
+  // 자동 노출 정책(INTRO_AUTO_SHOW_ON_FIRST_VISIT)이 켜진 경우에만 처음 접속 때 인트로를 띄운다. 마운트 뒤에 결정한다.
   useEffect(() => {
-    let storage: Storage | null = null;
-    try {
-      storage = window.localStorage;
-    } catch {
-      storage = null;
-    }
-    setIntro(shouldShowIntro({ skipped: readIntroSkip(storage), search: window.location.search }) ? 'show' : 'hide');
+    if (shouldShowIntro({ search: window.location.search })) setIntro('show');
   }, []);
 
   useEffect(() => {
@@ -163,6 +158,13 @@ export function AppShell() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <button
+              type="button"
+              onClick={() => setIntro('show')}
+              className="inline-flex min-h-[36px] items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/25 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              인트로 다시 보기
+            </button>
             {data.status === 'ready' && (
               <span className="hidden items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/20 sm:inline-flex">
                 누적 데이터 1~{data.latestRound.toLocaleString('ko-KR')}회차
@@ -283,7 +285,7 @@ export function AppShell() {
           <TrustBadge kind="independent">매 회차 독립시행 기준</TrustBadge>
           <TrustBadge kind="fresh">데이터는 이 기기에 저장</TrustBadge>
         </div>
-        <p className="text-xs leading-relaxed text-slate-500">
+        <p className="whitespace-normal break-keep text-xs leading-relaxed text-slate-500">
           본 서비스는 역대 당첨 데이터의 통계적 패턴을 시각화하고 번호 선택 편향을 분석하는 도구이며, 로또는 매 회차 독립시행이므로 특정 조합의 당첨을 보장하지 않습니다.
           과거 통계는 당첨 확률을 높이지 않습니다. 분석 결과는 오락·참고 목적으로만 사용해 주시고, 구매 금액은 여유 있는 범위에서 정하세요. 공식 당첨 결과는 동행복권 사이트에서 확인할 수 있습니다.
           현재 베타 버전이며 데이터는 이 기기의 브라우저에 저장됩니다. 중요한 기록은 데이터 관리 탭에서 전체 백업을 받아 두세요.

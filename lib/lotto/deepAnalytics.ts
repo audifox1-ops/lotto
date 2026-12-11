@@ -701,7 +701,7 @@ export function scoreAntiCrowd(numbers: number[], latest?: number[] | { numbers:
   };
 
   const birthday = nums.filter((n) => n <= 31).length;
-  if (birthday >= 5) penalize(20, `1~31 생일 번호 ${birthday}개 집중 (많은 사람이 고르는 범위)`);
+  if (birthday >= 5) penalize(20, `생일 번호(1~31)가 ${birthday}개로 많습니다. 많은 사람이 고르는 범위입니다`);
 
   const rowCount = new Array<number>(7).fill(0);
   const colCount = new Array<number>(7).fill(0);
@@ -715,11 +715,11 @@ export function scoreAntiCrowd(numbers: number[], latest?: number[] | { numbers:
     if (row + col === 6) diagAnti += 1;
   }
   const lineMax = Math.max(...rowCount, ...colCount);
-  if (lineMax >= 4) penalize(15, `용지의 같은 행·열에 ${lineMax}개 집중 (줄 긋기 패턴)`);
-  if (Math.max(diagMain, diagAnti) >= 4) penalize(10, '용지 대각선 직선 패턴 (4개 이상)');
+  if (lineMax >= 4) penalize(15, `용지 한 줄(가로·세로)에 ${lineMax}개가 몰렸습니다. OMR 줄 긋기 패턴입니다`);
+  if (Math.max(diagMain, diagAnti) >= 4) penalize(10, '용지 대각선 방향으로 4개 이상 놓였습니다');
 
   const fives = nums.filter((n) => n % 5 === 0).length;
-  if (fives >= 3) penalize(10, `5의 배수 ${fives}개 포함`);
+  if (fives >= 3) penalize(10, `5의 배수가 ${fives}개 포함되어 있습니다`);
 
   const set = new Set(nums);
   let hasAp = false;
@@ -728,14 +728,14 @@ export function scoreAntiCrowd(numbers: number[], latest?: number[] | { numbers:
       if (set.has(2 * nums[j] - nums[i])) hasAp = true;
     }
   }
-  if (hasAp) penalize(10, '등차수열 패턴 포함 (같은 간격으로 나열)');
+  if (hasAp) penalize(10, '같은 간격으로 늘어선 등차수열 패턴이 있습니다');
 
-  if (!nums.some((n) => n >= 38)) penalize(10, '38~45 고번호 구간이 비어 있음 (희소 구간 아님)');
+  if (!nums.some((n) => n >= 38)) penalize(10, '38~45 고번호가 하나도 없습니다. 고번호 구간이 비어 있는 조합입니다');
 
   const latestNumbers = latest == null ? null : Array.isArray(latest) ? latest : latest.numbers;
   if (latestNumbers) {
     const overlap = nums.filter((n) => latestNumbers.includes(n)).length;
-    if (overlap >= 3) penalize(10, `직전 회차 번호 ${overlap}개 중복 (최근 패턴 쏠림)`);
+    if (overlap >= 3) penalize(10, `직전 회차 번호와 ${overlap}개가 겹칩니다. 최근 회차 번호에 쏠린 조합입니다`);
   }
 
   const score = Math.max(0, Math.min(100, 100 - penalty));

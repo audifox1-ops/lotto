@@ -1,19 +1,17 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Draw } from '@/lib/lotto/types';
 import { calculateLotteryNetPayout } from '@/lib/lotto/tax';
-import {
-  computeDilutionOutliers,
-  computeOrderStatisticTest,
-  inspectCombinationHistory,
-  type CombinationHistory,
-} from '@/lib/lotto/deepAnalytics';
+import { computeDilutionOutliers, computeOrderStatisticTest, type CombinationHistory } from '@/lib/lotto/deepAnalytics';
+import { buildMyNumberReport, type MyNumberReport } from '@/lib/lotto/myNumberReport';
+import { PICK_COUNT } from '@/lib/lotto/constants';
+import { useData } from './DataProvider';
 import { Badge, BallRow, Card, Stat } from './ui';
 
 const won = (v: number) => `${Math.round(v).toLocaleString('ko-KR')}원`;
 const eok = (v: number) => `${(v / 100_000_000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}억`;
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="mt-2 text-xs leading-relaxed text-slate-500">{children}</p>;
+  return <p className="mt-2 whitespace-normal break-keep text-xs leading-relaxed text-slate-500">{children}</p>;
 }
 
 /* ------------------------------------------------------------ 순서통계량 검정 */
@@ -185,10 +183,15 @@ function HistoryResult({ h }: { h: CombinationHistory }) {
   );
 }
 
+/**
+ * 내 번호 6개를 한 번만 입력하면 세 가지를 한 카드에서 보여 준다.
+ * ① 당첨금 희석(Anti-Crowd) 진단 ② 과거 역대 일치 이력 ③ 당첨 시 세후 실수령액(당첨금만 입력).
+ */
 export function CombinationDiagnosticCard({ draws }: { draws: Draw[] }) {
+  const { latestRound } = useData();
   const [inputs, setInputs] = useState<string[]>(['', '', '', '', '', '']);
   const [gross, setGross] = useState('');
-  const [result, setResult] = useState<CombinationHistory | null>(null);
+  const [report, setReport] = useState<MyNumberReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const grossValue = Number(gross.replace(/,/g, ''));
@@ -196,18 +199,17 @@ export function CombinationDiagnosticCard({ draws }: { draws: Draw[] }) {
 
   function run() {
     try {
-      const nums = inputs.map((v) => Number(v));
-      setResult(inspectCombinationHistory(nums, draws));
+      setReport(buildMyNumberReport(inputs.map((v) => Number(v)), draws));
       setError(null);
     } catch (e) {
-      setResult(null);
+      setReport(null);
       setError(e instanceof Error ? e.message : '번호를 확인해 주세요.');
     }
   }
 
   return (
-    <Card title="내 번호 이력 · 희석 · 세후 실수령액 진단기">
-      <div className="space-y-4">
+    <Card title="내 번호 종합 진단기">
+      <div className="space-y-5">
         <div>
           <p className="mb-2 text-sm font-semibold text-slate-700">내 번호 6개 (1~45)</p>
           <div className="flex flex-wrap gap-2">
@@ -229,13 +231,63 @@ export function CombinationDiagnosticCard({ draws }: { draws: Draw[] }) {
               onClick={run}
               className="min-h-[44px] rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
             >
-              이력 조회
+              진단하기
             </button>
           </div>
           {error && <p className="mt-2 text-xs font-semibold text-rose-600">{error}</p>}
         </div>
 
-        {result && <HistoryResult h={result} />}
+        {report && (
+          <section aria-label="번호 진단 결과" className="space-y-5">
+            <div className="space-y-3">
+              <h3 className="text-sm font-bold text-slate-900">① 당첨금 희석(Anti-Crowd) 진단</h3>
+              <BallRow numbers={report.numbers} size="sm" />
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-2xl font-bold tabular-nums">{report.anti.score}점</span>
+                <Badge tone={report.anti.grade === '희소 우수' ? 'green' : report.anti.grade === '보통' ? 'slate' : 'red'}>
+                  {report.anti.grade}
+                </Badge>
+                <span className="text-xs text-slate-500 break-keep">희소 점수 0~100 · 높을수록 많은 사람과 겹칠 가능성이 낮습니다</span>
+              </div>
+              <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <dt className="text-slate-500">1~31 생일 번호</dt>
+                  <dd className="font-semibold tabular-nums">
+                    {report.features.birthday}개 ({Math.round((report.features.birthday / PICK_COUNT) * 100)}%)
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <dt className="text-slate-500">연번 쌍</dt>
+                  <dd className="font-semibold tabular-nums">{report.features.consecutive}쌍</dd>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <dt className="text-slate-500 break-keep">용지 한 줄 최대 몰림</dt>
+                  <dd className="font-semibold tabular-nums">{report.features.lineMax}개</dd>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <dt className="text-slate-500">AC값</dt>
+                  <dd className="font-semibold tabular-nums">{report.features.ac}</dd>
+                </div>
+              </dl>
+              <div>
+                <p className="mb-1 text-xs font-semibold text-slate-700">대중 쏠림 위험 요인</p>
+                <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed text-slate-700 break-keep">
+                  {report.anti.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </div>
+              <Note>최신 {latestRound}회 기준으로 직전 회차와 겹치는 번호도 함께 확인합니다. 희소 점수는 당첨 확률을 바꾸지 않습니다.</Note>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-bold text-slate-900">② 과거 역대 일치 이력</h3>
+              <HistoryResult h={report.history} />
+            </div>
+          </section>
+        )}
+
+        <h3 className="text-sm font-bold text-slate-900">③ 당첨 시 세후 실수령액</h3>
 
         <div className="rounded-xl border border-slate-200 p-3">
           <label className="block text-sm font-semibold text-slate-700" htmlFor="gross-prize">

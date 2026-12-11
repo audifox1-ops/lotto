@@ -213,23 +213,43 @@ export function ErrorText({ children }: { children: ReactNode }) {
 }
 
 /** 짧은 알림 토스트. show(message) 를 호출하면 2.2초간 표시된다. */
-export function useToast(): [ReactNode, (message: string) => void] {
-  const [message, setMessage] = useState<string | null>(null);
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+/** 토스트. action 을 주면 버튼이 함께 뜨고, 그 경우 조금 더 오래 보여 준다. */
+export function useToast(): [ReactNode, (message: string, action?: ToastAction) => void] {
+  const [toast, setToast] = useState<{ message: string; action?: ToastAction } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const show = useCallback((msg: string) => {
-    setMessage(msg);
+  const show = useCallback((msg: string, action?: ToastAction) => {
+    setToast({ message: msg, action });
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setMessage(null), 2200);
+    timer.current = setTimeout(() => setToast(null), action ? 5000 : 2200);
   }, []);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
-  const node = message ? (
+  const node = toast ? (
     <div
       role="status"
-      className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg"
+      className={`fixed bottom-6 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 bg-slate-900 px-4 py-2 text-sm text-white shadow-lg ${
+        toast.action ? 'rounded-2xl' : 'pointer-events-none rounded-full'
+      }`}
     >
-      {message}
+      <span className="min-w-0 break-keep">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action?.onClick();
+            setToast(null);
+          }}
+          className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          {toast.action.label}
+        </button>
+      )}
     </div>
   ) : null;
   return [node, show];

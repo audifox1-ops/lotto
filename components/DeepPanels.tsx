@@ -18,15 +18,13 @@ import {
   analyzeCrowdDilution,
   analyzeRandomnessDiagnostics,
   analyzeStructuralDeep,
-  comboFeatures,
   gridPosition,
   partnersOf,
-  scoreAntiCrowd,
   type ComboFeatures,
   type CrowdGroup,
   type EraFilter,
 } from '@/lib/lotto/deepAnalytics';
-import { NUM_MAX, PICK_COUNT } from '@/lib/lotto/constants';
+import { NUM_MAX } from '@/lib/lotto/constants';
 import type { Draw } from '@/lib/lotto/types';
 import { useData } from './DataProvider';
 import { Badge, BallRow, Card, InfoTooltip, Stat } from './ui';
@@ -39,7 +37,7 @@ const pct = (v: number, digits = 1) => `${(v * 100).toFixed(digits)}%`;
 const fmt = (v: number | null | undefined, digits = 2) => (v === null || v === undefined || Number.isNaN(v) ? '-' : v.toFixed(digits));
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="mt-2 text-xs leading-relaxed text-slate-500">{children}</p>;
+  return <p className="mt-2 whitespace-normal break-keep text-xs leading-relaxed text-slate-500">{children}</p>;
 }
 
 function ChartBox({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
@@ -422,7 +420,7 @@ const FEATURE_LABEL: { key: keyof ComboFeatures; label: string }[] = [
   { key: 'ac', label: 'AC값' },
   { key: 'consecutive', label: '연번 쌍 수' },
   { key: 'fives', label: '5의 배수 개수' },
-  { key: 'lineMax', label: '용지 같은 행·열 최대 개수' },
+  { key: 'lineMax', label: '용지 한 줄(가로·세로) 최대 몰림' },
 ];
 
 function FeatureCompare({ columns }: { columns: { title: string; group: CrowdGroup }[] }) {
@@ -470,31 +468,9 @@ function FeatureCompare({ columns }: { columns: { title: string; group: CrowdGro
 function DilutionView({ draws }: { draws: Draw[] }) {
   const [era, setEra] = useState<EraFilter>('all');
   const crowd = useMemo(() => analyzeCrowdDilution(draws, era), [draws, era]);
-  const { latestRound } = useData();
-  const latestNumbers = draws.length ? draws[draws.length - 1].numbers : [];
-  const [inputs, setInputs] = useState<string[]>(['', '', '', '', '', '']);
-  const [tested, setTested] = useState<ReturnType<typeof scoreAntiCrowd> | null>(null);
-  const [testError, setTestError] = useState<string | null>(null);
-
   const series = crowd.rows
     .filter((row) => row.crowdIndex3rd !== null)
     .map((row) => ({ round: row.round, index: +(row.crowdIndex3rd as number).toFixed(3) }));
-
-  function runTest() {
-    const nums = inputs.map((v) => Number(v));
-    if (nums.some((n) => !Number.isInteger(n) || n < 1 || n > NUM_MAX)) {
-      setTestError('1~45 사이의 정수 6개를 입력하세요.');
-      setTested(null);
-      return;
-    }
-    if (new Set(nums).size !== PICK_COUNT) {
-      setTestError('서로 다른 번호 6개를 입력하세요.');
-      setTested(null);
-      return;
-    }
-    setTestError(null);
-    setTested(scoreAntiCrowd(nums, latestNumbers));
-  }
 
   return (
     <div className="space-y-4">
@@ -536,9 +512,9 @@ function DilutionView({ draws }: { draws: Draw[] }) {
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={series} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="round" tick={{ fontSize: 10 }} />
+              <XAxis dataKey="round" tick={{ fontSize: 10 }} minTickGap={40} interval="preserveStartEnd" />
               <YAxis tick={{ fontSize: 10 }} width={40} />
-              <Tooltip />
+              <Tooltip labelFormatter={(v) => `${v}회`} formatter={(v) => [Number(v).toFixed(3), '3등 편중 지수']} />
               <ReferenceLine y={1} stroke="#64748b" strokeDasharray="4 4" />
               <Line type="monotone" dataKey="index" name="3등 편중 지수" stroke="#2563eb" dot={false} strokeWidth={1.5} />
             </LineChart>
@@ -578,51 +554,6 @@ function DilutionView({ draws }: { draws: Draw[] }) {
         )}
       </Card>
 
-      <Card title="내 조합 희석 위험 진단기">
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            {inputs.map((v, i) => (
-              <input
-                key={i}
-                type="number" inputMode="numeric"
-                min={1}
-                max={45}
-                value={v}
-                onChange={(e) => setInputs((arr) => arr.map((x, j) => (j === i ? e.target.value : x)))}
-                className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm"
-                aria-label={`번호 ${i + 1}`}
-              />
-            ))}
-            <button
-              type="button"
-              onClick={runTest}
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white"
-            >
-              진단하기
-            </button>
-          </div>
-          {testError && <p className="text-sm font-semibold text-rose-600">{testError}</p>}
-          {tested && (
-            <div className="space-y-2 rounded-xl border border-slate-200 p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-2xl font-bold">{tested.score}점</span>
-                <Badge tone={tested.grade === '희소 우수' ? 'green' : tested.grade === '보통' ? 'slate' : 'red'}>{tested.grade}</Badge>
-                <span className="text-xs text-slate-500">
-                  AC {comboFeatures(inputs.map(Number)).ac} · 연번 {comboFeatures(inputs.map(Number)).consecutive}쌍
-                </span>
-              </div>
-              <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
-                {tested.reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <Note>
-            최신 회차 {latestRound}회 기준으로 직전 회차 중복도 확인합니다. 점수가 높을수록 많은 사람과 겹칠 가능성이 낮습니다. 당첨 확률을 바꾸지는 않습니다.
-          </Note>
-        </div>
-      </Card>
       <DilutionExplorerCard draws={draws} />
       <CombinationDiagnosticCard draws={draws} />
     </div>

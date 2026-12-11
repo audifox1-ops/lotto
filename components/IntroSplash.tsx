@@ -10,10 +10,8 @@ import {
   EXIT_MS,
   HEADLINE,
   PALETTE_CYCLE,
-  readIntroSkip,
   TYPE_INTERVAL_MS,
   TYPE_START_MS,
-  writeIntroSkip,
 } from '@/lib/lotto/intro';
 
 export interface IntroSplashProps {
@@ -36,30 +34,20 @@ const WAVE_PATH = dataWavePath();
 const BALL_DELAY_BASE_S = 0.4;
 const BALL_DELAY_STEP_S = 0.12;
 
-function safeLocalStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * 풀스크린 시네마틱 인트로. 모션은 순수 SVG + CSS 키프레임으로만 만든다(app/globals.css).
  * 시퀀스: ① 정규분포 드로잉 → ② 공 6개 호 연출 → ③ 배지와 타이핑 → ④ 입장 버튼 등장.
  * 화면 아무 곳이나 한 번 누르면 모든 연출을 즉시 끝낸다.
  */
 export function IntroSplash({ latestRound, dataReady, latestNumbers, isBetaFreeOpen, onEnter, onDashboard }: IntroSplashProps) {
-  const [remember, setRemember] = useState(false);
   const [complete, setComplete] = useState(false);
   const [typed, setTyped] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const reducedRef = useRef(false);
   const exitTimerRef = useRef<number | null>(null);
 
-  // 마운트 뒤에 저장된 설정과 동작 줄이기 설정을 읽는다. 서버 렌더와 어긋나지 않게 여기서만 읽는다.
+  // 마운트 뒤에 동작 줄이기 설정을 읽는다. 서버 렌더와 어긋나지 않게 여기서만 읽는다.
   useEffect(() => {
-    setRemember(readIntroSkip(safeLocalStorage()));
     const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
     reducedRef.current = mq?.matches ?? false;
     if (reducedRef.current) setComplete(true);
@@ -91,11 +79,10 @@ export function IntroSplash({ latestRound, dataReady, latestNumbers, isBetaFreeO
     [],
   );
 
-  /** 입장 공통 처리: 설정 저장 → 퇴장 전환 → 호출자 동작 */
+  /** 입장 공통 처리: 퇴장 전환 → 호출자 동작 */
   function leave(next: () => void) {
     if (leaving) return;
     setComplete(true);
-    writeIntroSkip(safeLocalStorage(), remember);
     setLeaving(true);
     exitTimerRef.current = window.setTimeout(next, reducedRef.current ? 0 : EXIT_MS);
   }
@@ -199,11 +186,7 @@ export function IntroSplash({ latestRound, dataReady, latestNumbers, isBetaFreeO
       </main>
 
       <footer className="relative z-10 flex flex-col items-center gap-1 px-6 pb-3 pt-2">
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-slate-300" onClick={(e) => e.stopPropagation()}>
-          <input type="checkbox" className="h-5 w-5 accent-blue-500" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          다음부터 바로 입장하기
-        </label>
-        <p className="text-[11px] leading-relaxed text-slate-500">
+        <p className="text-[11px] leading-relaxed text-slate-500 break-keep">
           본 앱은 당첨을 보장하지 않습니다. 모든 조합의 1등 확률은 1/8,145,060으로 같습니다.
         </p>
       </footer>

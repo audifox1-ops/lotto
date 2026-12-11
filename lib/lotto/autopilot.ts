@@ -159,6 +159,14 @@ function sumOf(numbers: number[]): number {
 /* ------------------------------------------------------------ budget */
 
 /** 예산 검증: 5,000원 ~ 50,000원 사이의 5,000원 단위만 허용한다. 문제가 없으면 null. */
+/**
+ * 추출 회차 번호(추천 버튼을 누를 때마다 1씩 증가)로 생성 시드를 만든다.
+ * 같은 조건이어도 누를 때마다 시드가 달라져 새로운 조합이 나온다. 같은 회차 번호는 항상 같은 시드를 준다.
+ */
+export function extractionSeed(targetRound: number, extraction: number): number {
+  return (targetRound * 7919 + extraction * 104729 + 1) >>> 0;
+}
+
 export function validateBudget(budgetKrw: number): string | null {
   if (
     !Number.isInteger(budgetKrw) ||

@@ -89,10 +89,17 @@ export function formatKst(date: Date): string {
   return `${k.getUTCFullYear()}-${pad2(k.getUTCMonth() + 1)}-${pad2(k.getUTCDate())} ${pad2(k.getUTCHours())}:${pad2(k.getUTCMinutes())}:${pad2(k.getUTCSeconds())} KST`;
 }
 
-/** 대상 회차, 생성 시각(UTC ISO), 조합(게임별 오름차순, 게임 순서대로)을 묶어 무결성 코드를 만든다. */
-export function buildPickProof(input: { round: number; games: number[][]; createdAt: Date }): PickProof {
+/**
+ * 대상 회차, 생성 시각, 조합(게임별 오름차순, 게임 순서대로)을 묶어 무결성 코드를 만든다.
+ * extraction(추출 회차 번호)을 넘기면 v2 형식을 쓴다: 생성 시각을 초 단위로 묶고 추출 번호를 함께 넣어,
+ * 같은 조합이 같은 초에 다시 나와도 추출마다 새 코드가 나온다. 생략하면 기존 v1 형식 그대로다.
+ */
+export function buildPickProof(input: { round: number; games: number[][]; createdAt: Date; extraction?: number }): PickProof {
   const games = input.games.map((g) => [...g].sort((a, b) => a - b).join('-'));
-  const canonical = `lotto-quant|v1|${input.round}|${input.createdAt.toISOString()}|${games.join(',')}`;
+  const canonical =
+    input.extraction === undefined
+      ? `lotto-quant|v1|${input.round}|${input.createdAt.toISOString()}|${games.join(',')}`
+      : `lotto-quant|v2|${input.round}|${Math.floor(input.createdAt.getTime() / 1000)}|${input.extraction}|${games.join(',')}`;
   const code = `#${sha256Hex(canonical).slice(0, 10).toUpperCase()}`;
   return { code, createdAtKst: formatKst(input.createdAt), round: input.round, gameCount: games.length, canonical };
 }

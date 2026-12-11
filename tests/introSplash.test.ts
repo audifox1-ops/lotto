@@ -8,31 +8,13 @@ import {
   EXIT_MS,
   hasShareParams,
   HEADLINE,
-  INTRO_SKIP_KEY,
-  LEGACY_WELCOME_KEY,
+  INTRO_AUTO_SHOW_ON_FIRST_VISIT,
   PALETTE_CYCLE,
-  readIntroSkip,
   shouldShowIntro,
   TYPE_INTERVAL_MS,
   TYPE_START_MS,
   typedCount,
-  writeIntroSkip,
 } from '../lib/lotto/intro';
-
-/** 테스트용 저장소: Storage 의 getItem/setItem/removeItem 만 흉내 낸다 */
-function fakeStorage(initial: Record<string, string> = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    map,
-    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
-    setItem: (k: string, v: string) => {
-      map.set(k, v);
-    },
-    removeItem: (k: string) => {
-      map.delete(k);
-    },
-  };
-}
 
 describe('공유 링크 감지', () => {
   it('r 과 g 가 함께 있으면 공유 링크다', () => {
@@ -47,70 +29,14 @@ describe('공유 링크 감지', () => {
   });
 });
 
-describe('인트로 자동 노출 판별', () => {
-  it('처음 접속(건너뛰기 설정 없음, 공유 링크 없음)에는 보여 준다', () => {
-    expect(shouldShowIntro({ skipped: false, search: '' })).toBe(true);
+describe('인트로 기본 노출 정책 (첫 접속은 본 화면 바로 노출)', () => {
+  it('첫 접속 때 인트로를 자동으로 띄우지 않는다 (기본 끔)', () => {
+    expect(INTRO_AUTO_SHOW_ON_FIRST_VISIT).toBe(false);
+    expect(shouldShowIntro({ search: '' })).toBe(false);
   });
 
-  it('건너뛰기 설정이 있는 재방문자에게는 자동으로 우회한다', () => {
-    expect(shouldShowIntro({ skipped: true, search: '' })).toBe(false);
-  });
-
-  it('공유 링크로 들어오면 인트로를 띄우지 않고 공유 진단으로 바로 간다', () => {
-    expect(shouldShowIntro({ skipped: false, search: '?r=1254&g=4-12-19-27-35-42' })).toBe(false);
-  });
-});
-
-describe('건너뛰기 설정 저장 · 읽기 (lotto_intro_skip)', () => {
-  it('키 이름은 고정 값이다', () => {
-    expect(INTRO_SKIP_KEY).toBe('lotto_intro_skip');
-  });
-
-  it('체크 후 입장하면 저장되고, 다음 접속에는 자동으로 우회한다', () => {
-    const store = fakeStorage();
-    writeIntroSkip(store, true);
-    expect(store.map.get(INTRO_SKIP_KEY)).toBe('1');
-    const skipped = readIntroSkip(store);
-    expect(skipped).toBe(true);
-    expect(shouldShowIntro({ skipped, search: '' })).toBe(false);
-  });
-
-  it('체크를 해제하고 입장하면 설정이 지워져 다음 접속에 다시 보인다', () => {
-    const store = fakeStorage({ [INTRO_SKIP_KEY]: '1' });
-    writeIntroSkip(store, false);
-    expect(store.map.has(INTRO_SKIP_KEY)).toBe(false);
-    expect(shouldShowIntro({ skipped: readIntroSkip(store), search: '' })).toBe(true);
-  });
-
-  it('이전 버전 키(lotto_welcome_dismissed)가 남아 있으면 건너뛰기로 읽는다', () => {
-    expect(readIntroSkip(fakeStorage({ [LEGACY_WELCOME_KEY]: '1' }))).toBe(true);
-  });
-
-  it('새 설정을 쓸 때 이전 버전 키는 함께 지운다', () => {
-    const store = fakeStorage({ [LEGACY_WELCOME_KEY]: '1' });
-    writeIntroSkip(store, true);
-    expect(store.map.has(LEGACY_WELCOME_KEY)).toBe(false);
-    expect(store.map.get(INTRO_SKIP_KEY)).toBe('1');
-  });
-
-  it('저장소가 없거나 접근이 막히면 건너뛰지 않는다(인트로를 보여 준다)', () => {
-    expect(readIntroSkip(null)).toBe(false);
-    const broken = {
-      getItem: () => {
-        throw new Error('denied');
-      },
-    };
-    expect(readIntroSkip(broken)).toBe(false);
-    const writeBroken = {
-      setItem: () => {
-        throw new Error('quota');
-      },
-      removeItem: () => {
-        throw new Error('quota');
-      },
-    };
-    expect(() => writeIntroSkip(writeBroken, true)).not.toThrow();
-    expect(() => writeIntroSkip(null, true)).not.toThrow();
+  it('공유 링크로 들어와도 인트로는 띄우지 않는다 (공유 진단으로 바로 간다)', () => {
+    expect(shouldShowIntro({ search: '?r=1254&g=4-12-19-27-35-42' })).toBe(false);
   });
 });
 

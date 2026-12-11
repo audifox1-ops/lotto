@@ -17,6 +17,7 @@ import {
 import {
   analyzeAndBuildPlan,
   budgetLayout,
+  extractionSeed,
   generateAutoPilotRecommendations,
   STRATEGY_LABEL,
   validateBudget,
@@ -45,6 +46,7 @@ import { buildExtractionExplanation, explainGame } from '@/lib/lotto/extractionE
 import { estimateFilteredSpace, spaceFiltersFrom } from '@/lib/lotto/spaceEstimator';
 import { getSalesCountdownKst } from '@/lib/lotto/countdown';
 import { ExtractionExplainModal } from './ExtractionExplainModal';
+import { SavedPicksModal } from './SavedPicksModal';
 import { SpaceExplorerBar } from './SpaceExplorerBar';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
@@ -253,7 +255,7 @@ function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profileRound
             ))}
           </ul>
         </details>
-        <p className="text-[11px] text-slate-500">{plan.disclaimer}</p>
+        <p className="whitespace-normal break-keep text-[11px] leading-relaxed text-slate-500">{plan.disclaimer}</p>
       </div>
     </Card>
   );
@@ -309,7 +311,8 @@ export interface RecommenderSeed {
 }
 
 export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => void; seed?: RecommenderSeed | null }) {
-  const { draws, latestRound, store, refreshPicks, profile, feedbackLogs, tickets, addTicketsBatch } = useData();
+  const { draws, latestRound, store, refreshPicks, picks, profile, feedbackLogs, tickets, addTicketsBatch } = useData();
+  const [savedOpen, setSavedOpen] = useState(false);
   const defaults = useMemo(() => defaultFilters(draws), [draws]);
   const [toast, notify] = useToast();
   const planStatus = getActivePlanStatus();
@@ -331,7 +334,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const fixedText = filterState.current.fixed;
   const excludedText = filterState.current.excluded;
   const activePresetId = filterState.current.activePresetId;
-  const [reroll, setReroll] = useState(0);
+  /* 추출 회차: 추천 버튼을 누를 때마다 1씩 올라가 시드가 된다. extractionNo 는 마지막으로 뽑은 회차 번호다. */
+  const [generationNonce, setGenerationNonce] = useState(0);
+  const [extractionNo, setExtractionNo] = useState(0);
   const [antiCrowdOn, setAntiCrowdOn] = useState(false);
 
   /* 수동 설정 (고급) */
@@ -381,7 +386,15 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const latestNumbers = draws.length ? draws[draws.length - 1].numbers : [];
   // 무결성 코드: 생성 시각 + 대상 회차 + 현재 표시 중인 조합으로 계산한다. 조합을 고치면 코드도 바뀐다.
   const proof = useMemo<PickProof | null>(
-    () => (results && generatedAt ? buildPickProof({ round: target, games: results.map((g) => g.numbers), createdAt: generatedAt }) : null),
+    () =>
+      results && generatedAt
+        ? buildPickProof({
+            round: target,
+            games: results.map((g) => g.numbers),
+            createdAt: generatedAt,
+            extraction: extractionNo > 0 ? extractionNo : undefined,
+          })
+        : null,
     [results, generatedAt, target],
   );
   const generatedBeforeDraw = useMemo(() => (generatedAt ? getSalesCountdownKst(generatedAt).status === 'open' : false), [generatedAt]);
@@ -586,11 +599,10 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const allNumbers = results ? results.map((r) => r.numbers) : [];
   const resultLabel = resultEngine === 'auto' ? '자율분석' : '추천';
 
-  function reseed(next: number) {
-    return (plan ? plan.targetRound * 7919 + next * 104729 : next) >>> 0;
-  }
-
-  function onGenerate(next: 'auto' | 'manual', rerollCount = reroll) {
+  function onGenerate(next: 'auto' | 'manual') {
+    // 누를 때마다 추출 회차가 1씩 올라가고, 그 번호가 시드가 되어 같은 조건에서도 새 조합이 나온다.
+    const nonce = generationNonce + 1;
+    setGenerationNonce(nonce);
     setBusy(true);
     setRunError(null);
     // 긴 계산이 버튼 클릭 응답을 막지 않도록 한 틱 뒤에 실행한다.
@@ -607,7 +619,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             fixed,
             excluded,
             maxIter: DEFAULT_MAX_ITER,
-            seed: rerollCount === 0 ? undefined : reseed(rerollCount),
+            seed: extractionSeed(plan.targetRound, nonce),
             minAntiCrowd: antiCrowdOn ? ANTI_CROWD_MIN : undefined,
           });
           shown = games.map((g) => ({
@@ -636,6 +648,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             filters: runFilters,
             maxIter,
             includeBonus,
+            seed: extractionSeed(plan?.targetRound ?? 0, nonce),
             adaptive: profile,
             applyAdaptiveProfile: applyAdaptive,
             extraViolations: antiCrowdOn
@@ -656,6 +669,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         }
         setSlotSlips(groupIntoSlips(shown));
         setGeneratedAt(new Date());
+        setExtractionNo(nonce);
+        notify(`새로운 조합을 생성했습니다 · ${nonce}회차 추출`);
         setNoteOpen(new Set());
         setUndoState(null);
         setResultEngine(next);
@@ -675,14 +690,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   }
 
   function rerollAuto() {
-    const next = reroll + 1;
-    setReroll(next);
-    onGenerate('auto', next);
+    onGenerate('auto');
   }
 
   function returnToAuto() {
-    setReroll(0);
-    onGenerate('auto', 0);
+    onGenerate('auto');
   }
 
   function showOmr(slipIndex: number) {
@@ -753,7 +765,10 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         await store.addPick({ targetRound: target, mode: resultMode, numbers, memo: '' });
       }
       await refreshPicks();
-      notify(`${allNumbers.length}개 게임을 보관함에 저장했습니다.`);
+      notify(`${allNumbers.length}개 게임을 보관함에 저장했습니다.`, {
+        label: '보관함 바로 보기 →',
+        onClick: () => setSavedOpen(true),
+      });
     } catch (e) {
       notify(errorMessage(e));
     }
@@ -1127,6 +1142,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         />
       )}
 
+      <SavedPicksModal open={savedOpen} onClose={() => setSavedOpen(false)} />
+
       {explainOpen && results && (
         <ExtractionExplainModal
           open
@@ -1172,6 +1189,10 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               <Button variant="primary" onClick={onSave} disabled={!store}>
                 보관함 저장
               </Button>
+              <Button onClick={() => setSavedOpen(true)} aria-label={`보관함 열기, 저장 ${picks.length}건`}>
+                보관함
+                <span className="ml-1 rounded-full bg-slate-900 px-1.5 text-[11px] leading-5 text-white">{picks.length}</span>
+              </Button>
               <Button onClick={() => onDownload('xlsx')}>xlsx</Button>
               <Button onClick={() => onDownload('txt')}>txt</Button>
             </div>
@@ -1192,6 +1213,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               <span>{generatedBeforeDraw ? '추첨 전 생성 기록 완료' : '생성 기록 완료 (추첨 이후 생성)'}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono">{proof.code}</span>
+              <span aria-hidden="true">·</span>
+              <span>{extractionNo}회차 추출</span>
               <Button className="ml-auto" onClick={() => setExplainOpen(true)}>
                 어떻게 추출됐나요?
               </Button>

@@ -1,12 +1,12 @@
 /**
  * 인트로 스플래시(IntroSplash)의 순수 로직. 화면과 분리해 단위 테스트할 수 있게 둔다.
- * 저장소는 인자로 받아서 테스트에서는 가짜 저장소를 넣고, 브라우저에서는 localStorage 를 넣는다.
  */
 
-/** 다음 접속부터 인트로를 건너뛰는 설정 키 */
-export const INTRO_SKIP_KEY = 'lotto_intro_skip';
-/** 이전 버전 소개 화면의 설정 키. 이미 "다음부터 바로 열기"를 고른 방문자를 존중하려고 함께 읽는다. */
-export const LEGACY_WELCOME_KEY = 'lotto_welcome_dismissed';
+/**
+ * 첫 접속 때 인트로를 자동으로 띄울지 여부. 기본은 끔이다: 본 화면(최신 회차 · 추천기)을 바로 보여 주고,
+ * 인트로는 헤더의 로고나 [인트로 다시 보기] 버튼을 눌렀을 때만 재생한다.
+ */
+export const INTRO_AUTO_SHOW_ON_FIRST_VISIT = false;
 
 /** 타이핑 문구. 줄바꿈은 두 줄 구성을 위해 \n 으로 둔다. */
 export const HEADLINE = '감이 아닌 데이터로,\n나만의 로또를 설계하다.';
@@ -22,35 +22,12 @@ export function hasShareParams(search: string): boolean {
   return params.has('r') && params.has('g');
 }
 
-/** 자동 노출 여부. 건너뛰기 설정이 있거나 공유 링크로 들어왔으면 인트로를 띄우지 않는다. */
-export function shouldShowIntro(input: { skipped: boolean; search: string }): boolean {
-  if (input.skipped) return false;
-  return !hasShareParams(input.search);
-}
-
-type ReadStorage = Pick<Storage, 'getItem'>;
-type WriteStorage = Pick<Storage, 'setItem' | 'removeItem'>;
-
-/** 건너뛰기 설정을 읽는다. 저장소가 없거나 접근이 막히면 false(인트로를 보여 준다). */
-export function readIntroSkip(storage: ReadStorage | null): boolean {
-  if (!storage) return false;
-  try {
-    return storage.getItem(INTRO_SKIP_KEY) === '1' || storage.getItem(LEGACY_WELCOME_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** 건너뛰기 설정을 쓴다. 새 키를 기록하고 이전 키는 지운다. 저장이 막혀도 앱은 계속 동작한다. */
-export function writeIntroSkip(storage: WriteStorage | null, skip: boolean): void {
-  if (!storage) return;
-  try {
-    if (skip) storage.setItem(INTRO_SKIP_KEY, '1');
-    else storage.removeItem(INTRO_SKIP_KEY);
-    storage.removeItem(LEGACY_WELCOME_KEY);
-  } catch {
-    // 저장이 막힌 환경이면 다음 접속에 인트로가 다시 나올 뿐이다.
-  }
+/**
+ * 페이지를 열 때 인트로를 처음부터 띄울지 판별한다. 기본은 띄우지 않고, 공유 링크로 들어오면 공유 진단 화면을 바로 보여 준다.
+ * 사용자가 헤더에서 직접 누른 재생은 이 판별과 무관하게 항상 동작한다.
+ */
+export function shouldShowIntro(input: { search: string }): boolean {
+  return INTRO_AUTO_SHOW_ON_FIRST_VISIT && !hasShareParams(input.search);
 }
 
 /** 시간 경과에 따라 화면에 보여 줄 글자 수(줄바꿈 포함). 첫 글자는 TYPE_START_MS 에 나타난다. */
