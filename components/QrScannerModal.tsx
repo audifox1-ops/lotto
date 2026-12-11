@@ -205,11 +205,12 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="동행복권 QR 구매 내역 입력" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-5">
+    <div role="dialog" aria-modal="true" aria-label="동행복권 QR 구매 내역 입력" className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-3">
+      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-xl sm:max-h-[90vh] sm:rounded-2xl sm:p-5">
+        <div aria-hidden="true" className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-300 sm:hidden" />
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900">동행복권 영수증 QR 입력</h3>
-          <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100">
+          <button type="button" onClick={onClose} className="min-h-[44px] min-w-[44px] touch-manipulation rounded-lg px-3 py-2 text-sm text-slate-500 hover:bg-slate-100">
             닫기 ✕
           </button>
         </div>

@@ -46,6 +46,8 @@ import { errorMessage, useData } from './DataProvider';
 import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, ProTag, SectionHeader, useToast } from './ui';
 import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
+import { PresetBar } from './PresetBar';
+import { shareTextOrCopy } from '@/lib/lotto/share';
 import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
@@ -101,7 +103,7 @@ function RangeField({
       </label>
       {value && (
         <div className="mt-2 flex items-center gap-2 text-sm">
-          <input type="number" className={INPUT} value={value[0]} onChange={(e) => onChange([Number(e.target.value), value[1]])} />
+          <input type="number" inputMode="numeric" className={INPUT} value={value[0]} onChange={(e) => onChange([Number(e.target.value), value[1]])} />
           <span>~</span>
           <input type="number" className={INPUT} value={value[1]} onChange={(e) => onChange([value[0], Number(e.target.value)])} />
         </div>
@@ -132,7 +134,7 @@ function ScalarField({
         {label}
       </label>
       {value !== null && (
-        <input type="number" className={`${INPUT} mt-2`} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+        <input type="number" inputMode="numeric" className={`${INPUT} mt-2`} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       )}
     </div>
   );
@@ -495,6 +497,15 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     notify(ok ? (kind === 'link' ? '공유 링크를 복사했습니다.' : '클립보드에 복사했습니다.') : '복사에 실패했습니다.');
   }
 
+  /** 카카오톡 공유: 모바일은 OS 공유 시트, 그 밖에는 클립보드 복사 */
+  async function onShareKakao() {
+    if (!results) return;
+    const text = formatReceiptKakao(target, resultMode, slipsAsNumbers(results));
+    const outcome = await shareTextOrCopy(text, `로또 ${target}회 추천 번호`);
+    if (outcome === 'copied') notify('공유 기능이 없어 클립보드에 복사했습니다.');
+    if (outcome === 'failed') notify('공유하지 못했습니다. 브라우저 권한을 확인해 주세요.');
+  }
+
   async function onPng(kind: 'card' | 'omr') {
     if (!results) return;
     const games = results.filter((g) => g.slipIndex === shareSlip).map((g) => g.numbers);
@@ -620,6 +631,17 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
           />
           {budgetError && <ErrorText>{budgetError}</ErrorText>}
 
+          <PresetBar
+            draws={draws}
+            fixed={fixed}
+            excluded={excluded}
+            onApply={(nextFixed, nextExcluded) => {
+              setFixedText(nextFixed.join(', '));
+              setExcludedText(nextExcluded.join(', '));
+            }}
+            notify={notify}
+          />
+
           <div className="grid gap-3 md:grid-cols-2">
             <Section title={`고정수 (최대 ${MAX_FIXED}개, 선택)`}>
               <input
@@ -729,7 +751,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                   <label className="flex items-center gap-2 text-sm">
                     τ
                     <input
-                      type="number"
+                      type="number" inputMode="numeric"
                       min={0.1}
                       step={0.5}
                       className={INPUT}
@@ -745,7 +767,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 <label className="flex items-center gap-2 text-sm">
                   라플라스 스무딩
                   <input
-                    type="number"
+                    type="number" inputMode="numeric"
                     min={0.01}
                     step={0.5}
                     className={INPUT}
@@ -756,7 +778,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 <label className="flex items-center gap-2 text-sm">
                   유사도 보정 강도
                   <input
-                    type="number"
+                    type="number" inputMode="numeric"
                     min={0}
                     step={0.5}
                     className={INPUT}
@@ -783,7 +805,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               <label className="flex items-center gap-2 text-sm">
                 max_iter (게임당 단계별 최대 시도)
                 <input
-                  type="number"
+                  type="number" inputMode="numeric"
                   min={1}
                   max={100000}
                   className={INPUT}
@@ -816,6 +838,24 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         </div>
       </details>
 
+      {results && (
+        <div className="fixed inset-x-0 bottom-[calc(56px_+_env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white/95 p-2 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
+          <div className="mx-auto flex max-w-md gap-2">
+            <Button
+              variant="primary"
+              className="min-h-[48px] flex-1"
+              onClick={() => registerIndices([...selected])}
+              disabled={purchaseBusy || selected.size === 0}
+            >
+              {selected.size > 0 ? `선택 ${selected.size}게임 영수증 등록` : '게임을 선택하세요'}
+            </Button>
+            <Button className="min-h-[48px] flex-1" onClick={() => openMarkingMode(null)} disabled={!markingAllowed}>
+              현장 마킹 모드
+            </Button>
+          </div>
+        </div>
+      )}
+
       <MarkingModeModal
         open={markingOpen && markingSlips.length > 0}
         round={target}
@@ -844,6 +884,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               </span>
               <Button onClick={() => onCopy('memo')}>메모 복사</Button>
               <Button onClick={() => onCopy('kakao')}>카카오톡 복사</Button>
+              <Button onClick={onShareKakao}>공유하기</Button>
               <Button onClick={() => onCopy('link')}>공유 링크</Button>
               <Button variant="primary" onClick={onSave} disabled={!store}>
                 보관함 저장

@@ -1,13 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { gameMetrics } from '@/lib/lotto/analytics';
 import { gradeNumbers } from '@/lib/lotto/grading';
 import { RANK_LABEL } from '@/lib/lotto/constants';
-import { parseGamesText } from '@/lib/lotto/feedback';
 import { scoreAntiCrowd, type AntiCrowdResult } from '@/lib/lotto/deepAnalytics';
 import { decodeSharePayload } from '@/lib/lotto/share';
-import type { Draw, SharePayload } from '@/lib/lotto/types';
+import type { SharePayload } from '@/lib/lotto/types';
 import { useData } from './DataProvider';
 import { Badge, BallRow, Button, Card } from './ui';
 
@@ -26,7 +25,7 @@ function RarityBadge({ result }: { result: AntiCrowdResult }) {
   );
 }
 
-/** 점수 근거 목록 (접이식). 감점 이유가 없으면 긍정 문구 한 줄만 보인다. */
+/** 점수 근거 목록 (접이식). */
 function RarityReasons({ result }: { result: AntiCrowdResult }) {
   return (
     <details className="text-xs text-slate-600">
@@ -40,35 +39,33 @@ function RarityReasons({ result }: { result: AntiCrowdResult }) {
   );
 }
 
-/** 공유 링크로 열린 추천 번호를 보여 주고, 신규 방문자가 앱의 핵심 기능을 바로 써 보도록 연결한다. */
-export function SharedBanner({ onUseRecommender }: { onUseRecommender?: (numbers: number[]) => void }) {
+/**
+ * 공유 링크로 열린 추천 번호를 보여 주고, 신규 방문자가 앱의 핵심 기능을 바로 써 보도록 연결한다.
+ * - onDiagnose: 통계 탭의 당첨금 희석 진단 영역으로 이동
+ * - onUseRecommender: 첫 번째 게임의 번호 5개를 추천 화면의 고정수로 채움
+ */
+export function SharedBanner({
+  onDiagnose,
+  onUseRecommender,
+}: {
+  onDiagnose?: () => void;
+  onUseRecommender?: (numbers: number[]) => void;
+}) {
   const { drawsByRound } = useData();
   const [payload, setPayload] = useState<SharePayload | null>(null);
   const [checked, setChecked] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [diagOpen, setDiagOpen] = useState(false);
-  const [diagText, setDiagText] = useState('');
 
   useEffect(() => {
     setPayload(decodeSharePayload(window.location.search));
     setChecked(true);
   }, []);
 
-  /* 희소 점수는 공유된 회차 직전 회차 당첨번호를 "최근 패턴"으로 본다. */
-  const previousDraw: Draw | undefined = payload ? drawsByRound.get(payload.round - 1) : undefined;
-
-  const diagnosis = useMemo(() => {
-    if (!diagOpen) return null;
-    const parsed = parseGamesText(diagText);
-    return {
-      rows: parsed.games.map((nums) => ({ nums, result: scoreAntiCrowd(nums, previousDraw ?? null), metrics: gameMetrics(nums) })),
-      errors: parsed.errors,
-    };
-  }, [diagOpen, diagText, previousDraw]);
-
   if (!checked || !payload || dismissed) return null;
 
   const target = drawsByRound.get(payload.round);
+  /* 희소 점수는 공유된 회차 직전 회차 당첨번호를 "최근 패턴"으로 본다. */
+  const previousDraw = drawsByRound.get(payload.round - 1) ?? null;
 
   return (
     <Card
@@ -80,7 +77,7 @@ export function SharedBanner({ onUseRecommender }: { onUseRecommender?: (numbers
         {payload.games.map((nums, i) => {
           const m = gameMetrics(nums);
           const grade = target ? gradeNumbers(nums, target) : null;
-          const rarity = scoreAntiCrowd(nums, previousDraw ?? null);
+          const rarity = scoreAntiCrowd(nums, previousDraw);
           return (
             <div key={i} className="rounded-xl bg-white p-3">
               <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -110,9 +107,7 @@ export function SharedBanner({ onUseRecommender }: { onUseRecommender?: (numbers
         <p className="text-xs text-slate-400">모드 {payload.mode} · 통계 참고용이며 당첨을 보장하지 않습니다.</p>
 
         <div className="flex flex-wrap gap-2 border-t border-emerald-200 pt-3">
-          <Button onClick={() => setDiagOpen((v) => !v)} aria-expanded={diagOpen}>
-            내 번호도 희소 점수 진단해보기
-          </Button>
+          {onDiagnose && <Button onClick={onDiagnose}>내 번호도 희소 점수 진단해보기</Button>}
           {onUseRecommender && (
             <Button
               variant="primary"
@@ -127,44 +122,6 @@ export function SharedBanner({ onUseRecommender }: { onUseRecommender?: (numbers
           <p className="text-xs text-slate-500">
             &quot;이 조합으로 추천&quot;은 첫 번째 게임의 번호 5개를 고정수로 채우고 나머지를 추천합니다 (수동 설정으로 전환).
           </p>
-        )}
-
-        {diagOpen && (
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
-            <label className="block text-sm font-semibold text-slate-700" htmlFor="rarity-diagnosis-input">
-              진단할 번호 (한 줄에 한 게임, 번호는 공백이나 쉼표로 구분)
-            </label>
-            <textarea
-              id="rarity-diagnosis-input"
-              value={diagText}
-              onChange={(e) => setDiagText(e.target.value)}
-              rows={3}
-              placeholder="예) 3 14 22 31 38 45"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            {diagnosis && diagnosis.errors.length > 0 && (
-              <ul className="space-y-1 text-xs text-rose-700">
-                {diagnosis.errors.map((err) => (
-                  <li key={err}>{err}</li>
-                ))}
-              </ul>
-            )}
-            {diagnosis &&
-              diagnosis.rows.map((row, i) => (
-                <div key={i} className="space-y-2 rounded-lg bg-slate-50 p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold">진단 {i + 1}</span>
-                    <RarityBadge result={row.result} />
-                    <Badge tone="slate">AC {row.metrics.ac}</Badge>
-                  </div>
-                  <BallRow numbers={row.nums} size="sm" />
-                  <RarityReasons result={row.result} />
-                </div>
-              ))}
-            <p className="text-[11px] text-slate-500">
-              희소 점수는 대중이 자주 고르는 패턴을 감점한 참고 지표입니다. 당첨 확률과는 무관합니다.
-            </p>
-          </div>
         )}
       </div>
     </Card>

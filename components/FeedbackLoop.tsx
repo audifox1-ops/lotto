@@ -23,6 +23,7 @@ import { errorMessage, useData } from './DataProvider';
 import { QrScannerModal } from './QrScannerModal';
 import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
 import { LedgerCard } from './LedgerCard';
+import { WeeklyResultCard } from './WeeklyResultCard';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { termHelp } from '@/lib/manual/content';
 
@@ -784,6 +785,7 @@ export function FeedbackLoop() {
         description="산 번호를 등록하면 추첨 후 자동으로 채점하고, 낙첨 원인을 분석해 다음 추천에 조금씩 반영합니다."
       />
 
+      <WeeklyResultCard />
       <LedgerCard />
 
       {!adaptiveOpen && (

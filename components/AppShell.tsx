@@ -68,6 +68,15 @@ function DeltaBanner({ delta, onDismiss }: { delta: DeltaReport; onDismiss: () =
   );
 }
 
+/** 모바일 하단 탭 바의 아이콘과 짧은 이름 (화면 키는 TABS 와 같다) */
+const MOBILE_TAB: Record<ScreenKey, { icon: string; short: string }> = {
+  reco: { icon: '🎱', short: '추천' },
+  dash: { icon: '📊', short: '통계' },
+  feedback: { icon: '🧾', short: '복기' },
+  lab: { icon: '🔬', short: '검증' },
+  data: { icon: '🗂️', short: '데이터' },
+};
+
 /** 헤더 로고: 로또 공 모양의 간단한 마크 */
 function LogoMark() {
   return (
@@ -103,7 +112,7 @@ export function AppShell() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl p-3 pb-16 sm:p-6">
+    <div className="mx-auto min-w-0 max-w-6xl overflow-x-hidden p-3 pb-40 md:pb-16 sm:p-6">
       <header className="mb-4 rounded-xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-5 text-white shadow-card sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
@@ -111,9 +120,9 @@ export function AppShell() {
             <div className="min-w-0">
               <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
                 Lotto Quant Lab
-                <span className="ml-2 text-sm font-semibold text-blue-200 sm:text-base">· 로또 데이터 분석 &amp; 자율 추천 시스템</span>
+                <span className="ml-2 hidden text-sm font-semibold text-blue-200 sm:inline sm:text-base">· 로또 데이터 분석 &amp; 자율 추천 시스템</span>
               </h1>
-              <p className="mt-1 text-xs text-blue-100 sm:text-sm">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
+              <p className="mt-1 hidden text-xs text-blue-100 sm:block sm:text-sm">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
@@ -124,7 +133,7 @@ export function AppShell() {
             )}
             {data.storeInfo && (
               <span
-                className={`inline-flex items-center rounded-full px-3 py-1 font-semibold ring-1 ring-inset ${
+                className={`hidden items-center rounded-full px-3 py-1 font-semibold ring-1 ring-inset sm:inline-flex ${
                   data.storeInfo.mode === 'supabase'
                     ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
                     : 'bg-amber-50 text-amber-900 ring-amber-200'
@@ -134,7 +143,7 @@ export function AppShell() {
               </span>
             )}
             {plan.isBetaFreeOpen && (
-              <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-blue-100 ring-1 ring-inset ring-white/20">
+              <span className="hidden items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-blue-100 ring-1 ring-inset ring-white/20 md:inline-flex">
                 베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
               </span>
             )}
@@ -164,6 +173,12 @@ export function AppShell() {
       {data.status === 'ready' && (
         <div className="space-y-4">
           <SharedBanner
+            onDiagnose={() => {
+              setTab('dash');
+              setTimeout(() => {
+                document.getElementById('dilution-check')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 250);
+            }}
             onUseRecommender={(numbers) => {
               setSeed({ token: Date.now(), numbers });
               setTab('reco');
@@ -181,7 +196,7 @@ export function AppShell() {
           )}
           <QuickStartBanner onOpenManual={() => setManualOpen(true)} reopenToken={reopenToken} />
 
-          <nav className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card" role="tablist" aria-label="주요 화면">
+          <nav className="hidden gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card md:flex" role="tablist" aria-label="주요 화면">
             {TABS.map((t) => (
               <button
                 key={t.key}
@@ -217,6 +232,35 @@ export function AppShell() {
           현재 베타 버전이며 데이터는 이 기기의 브라우저에 저장됩니다. 중요한 기록은 데이터 관리 탭에서 전체 백업을 받아 두세요.
         </p>
       </footer>
+
+      {data.status === 'ready' && (
+        <nav
+          aria-label="하단 주요 메뉴"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden"
+        >
+          <div className="mx-auto grid max-w-md grid-cols-5">
+            {TABS.map((t) => {
+              const active = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => navigate(t.key)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition ${
+                    active ? 'text-blue-700' : 'text-slate-500'
+                  }`}
+                >
+                  <span aria-hidden="true" className="text-lg leading-none">
+                    {MOBILE_TAB[t.key].icon}
+                  </span>
+                  {MOBILE_TAB[t.key].short}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       <UserManual open={manualOpen} onClose={closeManual} onNavigate={navigate} onReopenQuickStart={reopenQuickStart} />
     </div>

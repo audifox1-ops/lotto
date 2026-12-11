@@ -214,6 +214,7 @@ function PairTable({ title, rows }: { title: string; rows: { a: number; b: numbe
   return (
     <div>
       <h4 className="mb-2 text-sm font-semibold">{title}</h4>
+      <p className="mb-1 text-xs text-slate-500 md:hidden">← 표를 좌우로 밀어 전체 내용을 확인하세요</p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[320px] text-left text-xs">
           <thead className="border-b border-slate-200 text-slate-500">
@@ -329,7 +330,8 @@ function RandomnessView({ draws }: { draws: Draw[] }) {
           각 번호가 매 회차 6/45 확률로 나온다고 보면, 현재 미출현 기간 g 회차가 지날 확률은 (1 − 6/45)<sup>g</sup> 입니다.
           생존 확률이 5% 이하면 <b>희귀(상위 5%)</b>, 15% 이하면 <b>주의(상위 15%)</b> 로 표시합니다.
         </p>
-        <div className="mt-3 overflow-x-auto">
+        <p className="mt-3 mb-1 text-xs text-slate-500 md:hidden">← 표를 좌우로 밀어 전체 내용을 확인하세요</p>
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[360px] text-left text-sm">
             <thead className="border-b border-slate-200 text-xs text-slate-500">
               <tr>
@@ -423,7 +425,9 @@ const FEATURE_LABEL: { key: keyof ComboFeatures; label: string }[] = [
 
 function FeatureCompare({ columns }: { columns: { title: string; group: CrowdGroup }[] }) {
   return (
-    <div className="overflow-x-auto">
+    <div>
+      <p className="mb-1 text-xs text-slate-500 md:hidden">← 표를 좌우로 밀어 전체 내용을 확인하세요</p>
+      <div className="overflow-x-auto">
       <table className="w-full min-w-[360px] text-left text-xs">
         <thead className="border-b border-slate-200 text-slate-500">
           <tr>
@@ -456,6 +460,7 @@ function FeatureCompare({ columns }: { columns: { title: string; group: CrowdGro
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -577,7 +582,7 @@ function DilutionView({ draws }: { draws: Draw[] }) {
             {inputs.map((v, i) => (
               <input
                 key={i}
-                type="number"
+                type="number" inputMode="numeric"
                 min={1}
                 max={45}
                 value={v}

@@ -1,6 +1,7 @@
-import { ballColor, COST_PER_GAME, MAX_TOTAL_GAMES, NUM_MAX, NUM_MIN, PICK_COUNT, SLOT_LABELS } from './constants';
+import { ballColor, COST_PER_GAME, MAX_TOTAL_GAMES, NUM_MAX, NUM_MIN, PICK_COUNT, RANK_LABEL, SLOT_LABELS } from './constants';
 import { gameMetrics } from './analytics';
 import type { SharePayload } from './types';
+import type { WeeklyResultSummary } from './weekly';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const DISCLAIMER = '※ 로또는 매 회차 독립 추첨이며 당첨을 보장하지 않습니다.';
@@ -224,4 +225,144 @@ export async function renderOmrSheet(games: number[][], round: number): Promise<
   });
 
   return canvasToBlob(canvas);
+}
+
+/* ------------------------------------------------------------ 주간 결과 카드 (PNG) */
+
+/** 주간 당첨 결과 요약 카드(PNG). 회차·구매액·당첨금·등수·베스트 조합을 담는다. 고해상도(2배)로 그린다. */
+export async function renderWeeklyResultCard(s: WeeklyResultSummary): Promise<Blob> {
+  const scale = 2;
+  const width = 1080;
+  const bestH = s.best ? 260 : 0;
+  const height = 620 + bestH + 140;
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('캔버스를 사용할 수 없습니다.');
+  ctx.scale(scale, scale);
+
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  bg.addColorStop(0, '#0f172a');
+  bg.addColorStop(1, '#1e3a8a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = 'bold 60px system-ui, sans-serif';
+  ctx.fillText(`${s.round}회 주간 당첨 결과`, 60, 110);
+  ctx.font = '32px system-ui, sans-serif';
+  ctx.fillStyle = '#bfdbfe';
+  ctx.fillText(`영수증 ${s.receiptCount}장 · ${s.gameCount}게임`, 60, 165);
+
+  const krw = (n: number) => `${Math.round(n).toLocaleString('ko-KR')}원`;
+  const stats: [string, string][] = [
+    ['총 구매액', krw(s.totalCost)],
+    ['총 당첨금', krw(s.totalPrize)],
+    ['순손익', `${s.netProfit >= 0 ? '+' : '−'}${Math.abs(Math.round(s.netProfit)).toLocaleString('ko-KR')}원`],
+    ['회수율 (ROI)', `${s.roiPercent.toFixed(1)}%`],
+  ];
+  stats.forEach(([label, value], i) => {
+    const x = 40 + (i % 2) * 510;
+    const y = 220 + Math.floor(i / 2) * 150;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(x, y, 490, 120);
+    ctx.fillStyle = '#bfdbfe';
+    ctx.font = '28px system-ui, sans-serif';
+    ctx.fillText(label, x + 24, y + 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.fillText(value, x + 24, y + 96);
+  });
+
+  const ranks = [1, 2, 3, 4, 5].map((r) => `${RANK_LABEL[r]} ${s.rankCounts[r]}`).join('  ·  ');
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '30px system-ui, sans-serif';
+  ctx.fillText(ranks, 60, 540);
+  ctx.fillText(`낙첨 ${s.rankCounts[0]}게임`, 60, 585);
+
+  if (s.best) {
+    const top = 620;
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fillRect(40, top, width - 80, bestH - 20);
+    ctx.fillStyle = '#1f2937';
+    ctx.font = 'bold 34px system-ui, sans-serif';
+    const bonus = s.best.bonusHit ? ' + 보너스' : '';
+    ctx.fillText(`베스트 게임 · ${s.best.matches}개 일치${bonus} · ${RANK_LABEL[s.best.rank]}`, 70, top + 60);
+    s.best.numbers.forEach((n, j) => drawBall(ctx, 110 + j * 150, top + 150, 52, n, true));
+  }
+
+  ctx.fillStyle = '#dbeafe';
+  ctx.font = '26px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(DISCLAIMER, width / 2, height - 60);
+  return canvasToBlob(canvas);
+}
+
+/** 공유 가능 여부 (Web Share API 로 파일까지 보낼 수 있는지). */
+export function canShareFiles(file: File): boolean {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return false;
+  return typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
+}
+
+/** 텍스트 네이티브 공유가 가능한지 */
+export function canNativeShare(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+function downloadFile(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/**
+ * PNG 를 OS 공유 시트로 보낸다. 파일 공유가 안 되면 PNG 를 내려받고 안내를 돌려준다.
+ * 사용자가 공유 창을 닫은 경우는 'cancelled'.
+ */
+export async function sharePngOrDownload(
+  blob: Blob,
+  filename: string,
+  title: string,
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const file = new File([blob], filename, { type: 'image/png' });
+  if (canShareFiles(file)) {
+    try {
+      await navigator.share({ files: [file], title });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+      // 그 밖의 오류는 아래 다운로드로 대신한다.
+    }
+  }
+  downloadFile(blob, filename);
+  return 'downloaded';
+}
+
+/**
+ * 텍스트를 OS 공유 시트로 보낸다. 지원하지 않으면 클립보드 복사로 대신한다.
+ * 반환값은 실제로 어떻게 처리했는지 (공유 / 복사 / 취소).
+ */
+export async function shareTextOrCopy(text: string, title: string): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+  if (canNativeShare()) {
+    try {
+      await navigator.share({ title, text });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return 'copied';
+  } catch {
+    return 'failed';
+  }
 }

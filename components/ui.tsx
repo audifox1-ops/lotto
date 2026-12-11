@@ -189,7 +189,7 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
   const base =
-    'inline-flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40';
+    'inline-flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40';
   const styles: Record<ButtonVariant, string> = {
     primary: 'bg-blue-700 text-white shadow-sm hover:bg-blue-800',
     ghost: 'border border-slate-300 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-700',

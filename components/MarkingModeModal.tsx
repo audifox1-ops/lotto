@@ -176,7 +176,7 @@ export function MarkingModeModal({
   const markedInSlip = slip.games.filter((_, gi) => marked.has(`${slip.slipIndex}:${gi}`)).length;
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="복권방 현장 마킹 모드" className="fixed inset-0 z-50 flex flex-col bg-white text-slate-950">
+    <div role="dialog" aria-modal="true" aria-label="복권방 현장 마킹 모드" className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-white text-slate-950">
       <header className="border-b-4 border-slate-900 bg-slate-900 px-4 py-3 text-white">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -189,7 +189,7 @@ export function MarkingModeModal({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-xl bg-white px-4 py-2 text-base font-extrabold text-slate-900"
+            className="min-h-[44px] min-w-[44px] shrink-0 touch-manipulation rounded-xl bg-white px-4 py-2 text-base font-extrabold text-slate-900"
           >
             닫기
           </button>
@@ -232,7 +232,7 @@ export function MarkingModeModal({
                   type="button"
                   aria-pressed={checked}
                   onClick={() => toggleMark(slip.slipIndex, gi)}
-                  className={`rounded-xl px-5 py-3 text-lg font-extrabold ${
+                  className={`min-h-[56px] touch-manipulation rounded-xl px-5 py-3 text-lg font-extrabold ${
                     checked ? 'bg-emerald-600 text-white' : 'border-2 border-slate-900 bg-white text-slate-900'
                   }`}
                 >
@@ -247,7 +247,7 @@ export function MarkingModeModal({
         })}
       </main>
 
-      <footer className="grid grid-cols-2 gap-3 border-t-4 border-slate-900 bg-white p-4">
+      <footer className="grid grid-cols-2 gap-3 border-t-4 border-slate-900 bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
         <button
           type="button"
           onClick={() => goTo(current - 1)}

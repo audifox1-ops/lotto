@@ -19,7 +19,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#1e3a8a',
+  viewportFit: 'cover',
+  themeColor: '#0f172a',
 };
 
 /** 한글 가독성이 높은 Pretendard 웹폰트 (CDN). 불러오지 못하면 시스템 산세리프로 대체된다. */

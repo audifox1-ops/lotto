@@ -140,7 +140,7 @@ function BasicDashboard() {
           <label className="flex items-center gap-2 text-sm">
             최근 N회차
             <input
-              type="number"
+              type="number" inputMode="numeric"
               min={1}
               max={200}
               value={recentN}
@@ -151,7 +151,7 @@ function BasicDashboard() {
           <label className="flex items-center gap-2 text-sm">
             Top/Bottom N
             <input
-              type="number"
+              type="number" inputMode="numeric"
               min={1}
               max={45}
               value={topN}
@@ -327,6 +327,7 @@ function BasicDashboard() {
         </div>
       </Card>
 
+      <div id="dilution-check" className="scroll-mt-4">
       <Card title="인기 조합 패턴 · 당첨금 희석 위험">
         <div className="grid gap-3 sm:grid-cols-3">
           <Stat label="인기 패턴 포함 회차 비율" value={`${dilution.flaggedShare.toFixed(1)}%`} hint="생일 편중·등차·연번 3쌍 이상 등" />
@@ -344,6 +345,7 @@ function BasicDashboard() {
           당첨금이 나뉠 가능성이 높습니다. 이는 <b>당첨 확률</b>이 아니라 <b>당첨금 희석</b>에 관한 참고 지표입니다.
         </p>
       </Card>
+      </div>
     </div>
   );
 }

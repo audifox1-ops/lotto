@@ -9,7 +9,11 @@ Next.js (App Router) + TypeScript + Tailwind CSS 로 작성되었고, Vercel 에
 
 | 탭 | 내용 |
 | --- | --- |
-| 추천 받기 | 예산(5,000~50,000원)에 맞춰 자동 분석 추천, 모드 A(빈도·미출현 선형 혼합) / B(콜드 넘버) / C(마르코프 전이) / D(자율), 고정수·제외수, 합계·홀짝·고저·AC·연번·게임 간 중복 필터, 희소 점수(Anti-Crowd) 표시, 영수증 분할 등록 |
+| 추천 받기 | 예산(5,000~50,000원)에 맞춰 자동 분석 추천, 모드 A(빈도·미출현 선형 혼합) / B(콜드 넘버) / C(마르코프 전이) / D(자율), 고정수·제외수, 합계·홀짝·고저·AC·연번·게임 간 중복 필터, 희소 점수(Anti-Crowd) 표시, 영수증 분할 등록, **스마트 프리셋**(최근 3회 번호 제외 · 최다 출현 Top10 제외 · 직접 만든 프리셋 최대 5개 저장), **복권방 마킹 모드**(장별 마킹 체크, 화면 꺼짐 방지) |
+| 통계 대시보드 | 기본 통계(출현 빈도, 미출현 주기, 홀짝·고저·합계·연번·끝수·AC 분포), 관계망 & 구조 심화(동반 출현 향상도, 이월·이웃수, 7×7 용지 히트맵), 무작위성 통계 검정(χ², 미출현 생존 확률, ACF, 런 검정), 당첨금 희석 & 자동·수동 분석(편중 지수, 내 조합 희석 진단) |
+| 구매 복기 & 학습 | **주간 당첨 결과 카드**(회차별 구매액·당첨금·등수·회수율·베스트 게임, PNG 공유/저장, 텍스트 복사), **가계부**(월별 구매·당첨·순손익, 월 예산 가드, 모바일은 카드형), 구매 내역 입력(직접·QR 영수증·보관함 가져오기), 추첨 후 자동 채점, 회차별 복기와 낙첨 원인 태그, 누적 보정 프로필과 학습 강도 |
+| 알고리즘 검증 | 전진 분석(walk-forward) 백테스팅 (최근 K회차, 미래 누수 없음), 무작위 기준선 비교, 엔트로피, 마르코프 무결성 검사 |
+| 데이터 관리 | 동행복권 동기화, 회차 직접 입력(1등 배출 방식 선택 입력 포함), 파일 업로드(csv/tsv/txt/xlsx, CP949 자동 인식), 백업, 보관함 채점·가상 수익률 |
 | 통계 대시보드 | 기본 통계(출현 빈도, 미출현 주기, 홀짝·고저·합계·연번·끝수·AC 분포), 관계망 & 구조 심화(동반 출현 향상도, 이월·이웃수, 7×7 용지 히트맵), 무작위성 통계 검정(χ², 미출현 생존 확률, ACF, 런 검정), 당첨금 희석 & 자동·수동 분석(편중 지수, 내 조합 희석 진단) |
 | 구매 복기 & 학습 | 구매 내역 입력(직접·QR 영수증·보관함 가져오기), 추첨 후 자동 채점, 회차별 복기와 낙첨 원인 태그, 누적 보정 프로필과 학습 강도 |
 | 알고리즘 검증 | 전진 분석(walk-forward) 백테스팅 (최근 K회차, 미래 누수 없음), 무작위 기준선 비교, 엔트로피, 마르코프 무결성 검사 |
@@ -35,7 +39,25 @@ Next.js (App Router) + TypeScript + Tailwind CSS 로 작성되었고, Vercel 에
 
 > 로또는 매 회차 독립 추첨입니다. 이 도구는 패턴을 시각화하고 선택 편향을 줄이는 참고 도구이며, 당첨 확률을 높이지 않습니다.
 
-추천 결과는 메모/카카오톡 텍스트, 결과 카드 PNG, 로또 용지 형태의 OMR 가이드 PNG, 공유 링크(`?r=회차&m=모드&g=번호…`), xlsx/txt 로 내보낼 수 있습니다.
+추천 결과는 메모/카카오톡 텍스트, 결과 카드 PNG, 로또 용지 형태의 OMR 가이드 PNG, 공유 링크(`?r=회차&m=모드&g=번호…`), xlsx/txt 로 내보낼 수 있습니다. 휴대폰에서는 카카오톡 공유를 OS 공유 시트로 열고, 이미지는 파일로 첨부할 수 있으면 그렇게 보냅니다.
+
+## 모바일 화면과 홈 화면 설치
+
+- **하단 메뉴**: 767px 이하 화면에서는 아래쪽 고정 메뉴(추천 · 통계 · 복기 · 검증 · 데이터)로 화면을 바꿉니다. 넓은 화면에서는 위쪽 탭을 씁니다.
+- **시트 화면**: 사용 가이드, QR 스캐너, 복권방 마킹 모드는 휴대폰에서 아래에서 올라오는 시트 또는 전체 화면으로 열립니다.
+- **홈 화면 설치 (PWA)**: 앱 이름은 `로또분석랩`이며 주소창 없이 전체 화면으로 열립니다.
+  - iPhone(Safari): 하단 **공유** 버튼 → **홈 화면에 추가** → **추가**
+  - Android(Chrome): 오른쪽 위 메뉴(⋮) → **앱 설치** 또는 **홈 화면에 추가**
+- **토요일 알림**: 사용 가이드 4장의 **[토요일 마감·추첨 캘린더 알림(.ics) 등록하기]** 로 `.ics` 파일을 받으면, 매주 토요일 19:30(판매 마감 30분 전)과 21:05(추첨 결과 확인) 반복 일정이 캘린더에 들어갑니다.
+
+## 요금제 모드 (`NEXT_PUBLIC_APP_PLAN_MODE`)
+
+| 값 | 동작 |
+| --- | --- |
+| 미설정 또는 `beta` (기본) | 모든 기능을 무료로 엽니다. 예산 최대 50,000원, 최대 10장. 상단에 "베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중"이 표시됩니다. |
+| `live` | 무료 사용자는 예산 5,000원·1장 한도이고 확장 기능이 잠깁니다. 결제로 확인된 pro 등급만 전체 기능을 엽니다. |
+
+요금제 정책은 `lib/plan.ts` 한 곳에 있습니다.
 
 ## 실행
 
@@ -90,8 +112,10 @@ npm run dev        # http://localhost:3000
 ```
 app/                    App Router (layout, page, globals.css)
   api/lotto/sync/      동행복권 동기화 라우트 (서버 측 fetch)
-components/             화면 컴포넌트 (AppShell, Dashboard, DeepPanels, Recommender, FeedbackLoop, Lab, DataManager, QrScannerModal, SharedBanner, QuickStartBanner, UserManual, DataProvider, ui)
-lib/manual/content.ts   초보자 매뉴얼 문구, 용어 사전 검색, FAQ, 온보딩 키 (순수 모듈)
+app/manifest.ts         PWA 매니페스트 (홈 화면 설치)
+components/             화면 컴포넌트 (AppShell, Dashboard, DeepPanels, Recommender, PresetBar, FeedbackLoop, WeeklyResultCard, LedgerCard, MarkingModeModal, Lab, DataManager, QrScannerModal, SharedBanner, QuickStartBanner, UserManual, DataProvider, ui)
+lib/manual/content.ts   초보자 매뉴얼 문구, 용어 사전 검색, FAQ, 설치 안내, 온보딩 키 (순수 모듈)
+lib/plan.ts             요금제 정책, 베타/라이브 모드, 기능 잠금
 lib/lotto/              도메인 로직
   types.ts              타입
   constants.ts          상수, 공볼 색상
@@ -100,14 +124,22 @@ lib/lotto/              도메인 로직
   recommender.ts        추천 엔진 (모드 A/B/C, 필터 완화, max_iter 가드)
   validation.ts         전진 분석 백테스트, 무작위 기준선, 마르코프 무결성
   grading.ts            등수 판별, 가상 수익률
-  share.ts              텍스트, 공유 링크, PNG 카드, OMR 시트
+  share.ts              텍스트, 공유 링크, PNG 카드(개별·주간 결과), 네이티브 공유, OMR 시트
+  presets.ts            스마트 프리셋 (최근 3회·Top10 제외 계산, 사용자 프리셋 저장)
+  weekly.ts             주간 당첨 결과 요약과 텍스트 형식
+  ledger.ts             가계부 (회차 합계, 월별 요약, 월 예산 가드)
+  calendar.ts           토요일 알림 .ics 생성과 다운로드
   export.ts             xlsx / txt / csv 내보내기
   rng.ts                시드 난수, Gumbel 노이즈
 lib/storage.ts          Supabase / localStorage 저장소 어댑터
 lib/sync.ts             동기화 클라이언트
 public/data/            기본 데이터셋 (lotto_initial.tsv)
+public/icons/           PWA 아이콘 (192, 512)
 supabase/schema.sql     Supabase 테이블·RLS
-tests/lotto.test.ts     Vitest 테스트
+tests/lotto.test.ts     Vitest 테스트 (추천·파서·통계)
+tests/betaFeatures.test.ts  요금제, 가계부, 매니페스트 테스트
+tests/freeFeatures.test.ts  스마트 프리셋, 주간 결과 카드, 캘린더, 매뉴얼 키워드 테스트
+tests/manual.test.ts    용어 사전·FAQ·퀵스타트 테스트
 legacy_streamlit/       이전 Python(Streamlit) 버전 — 보관용, 실행 대상 아님
 ```
 

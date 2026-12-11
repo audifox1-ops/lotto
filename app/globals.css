@@ -32,3 +32,28 @@ input[type='number'] {
 .overflow-locked {
   overflow: hidden;
 }
+
+/* ------------------------------------------------------------ 모바일 퍼스트 */
+
+/* 탭 두 번 눌러 확대되는 지연을 없애고, 터치 대상이 잘못 눌리지 않게 한다. */
+button,
+a,
+label,
+[role='tab'],
+[role='button'] {
+  touch-action: manipulation;
+}
+
+/* 모바일 입력 창은 16px 미만이면 iOS 가 자동으로 확대하므로 최소 16px 로 맞춘다. */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* 하단 시트가 열렸을 때 배경이 함께 움직이지 않도록 한다. */
+.overflow-locked {
+  position: relative;
+}

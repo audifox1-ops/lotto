@@ -138,6 +138,7 @@ export function Lab() {
           </div>
 
           <Card title="모드별 채점 결과">
+            <p className="mb-1 text-xs text-slate-500 md:hidden">← 표를 좌우로 밀어 전체 내용을 확인하세요</p>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs text-slate-500">

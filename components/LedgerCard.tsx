@@ -150,7 +150,30 @@ export function LedgerCard() {
               {recentMonths.length === 0 ? (
                 <p className="mt-2 text-xs text-slate-500">날짜를 알 수 있는 구매 기록이 없습니다.</p>
               ) : (
-                <div className="mt-2 overflow-x-auto">
+                <>
+                <ul className="mt-2 space-y-2 sm:hidden">
+                  {recentMonths.map((r) => (
+                    <li key={r.month} className="rounded-xl border border-slate-200 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-slate-800">{r.month}</p>
+                        <p className={`text-sm font-bold tabular-nums ${r.net >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          순손익 {signedWon(r.net)}
+                        </p>
+                      </div>
+                      <dl className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-600">
+                        <div>
+                          <dt>구매액</dt>
+                          <dd className="font-semibold tabular-nums text-slate-800">{won(r.spent)}</dd>
+                        </div>
+                        <div>
+                          <dt>당첨금</dt>
+                          <dd className="font-semibold tabular-nums text-slate-800">{won(r.won)}</dd>
+                        </div>
+                      </dl>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-2 hidden overflow-x-auto sm:block">
                   <table className="w-full min-w-[320px] text-sm tabular-nums">
                     <thead>
                       <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
@@ -174,6 +197,7 @@ export function LedgerCard() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </details>
 

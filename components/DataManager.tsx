@@ -72,7 +72,7 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col text-xs text-slate-600">
           회차
-          <input type="number" className={`${INPUT} w-24`} value={round} onChange={(e) => setRound(Number(e.target.value))} />
+          <input type="number" inputMode="numeric" className={`${INPUT} w-24`} value={round} onChange={(e) => setRound(Number(e.target.value))} />
         </label>
         <label className="flex flex-col text-xs text-slate-600">
           추첨일 (선택)
@@ -82,7 +82,7 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
           <label key={i} className="flex flex-col text-xs text-slate-600">
             번호 {i + 1}
             <input
-              type="number"
+              type="number" inputMode="numeric"
               min={1}
               max={45}
               className={`${INPUT} w-16`}
@@ -93,7 +93,7 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
         ))}
         <label className="flex flex-col text-xs text-slate-600">
           보너스
-          <input type="number" min={1} max={45} className={`${INPUT} w-16`} value={bonus} onChange={(e) => setBonus(e.target.value)} />
+          <input type="number" inputMode="numeric" min={1} max={45} className={`${INPUT} w-16`} value={bonus} onChange={(e) => setBonus(e.target.value)} />
         </label>
         <label className="flex flex-col text-xs text-slate-600">
           1등 자동 (선택)
@@ -108,7 +108,7 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
         <label className="flex flex-col text-xs text-slate-600">
           1등 수동 (선택)
           <input
-            type="number"
+            type="number" inputMode="numeric"
             min={0}
             className={`${INPUT} w-24`}
             value={winType.manual}
@@ -118,7 +118,7 @@ function ManualDrawForm({ onSaved }: { onSaved: (msg: string) => void }) {
         <label className="flex flex-col text-xs text-slate-600">
           1등 반자동 (선택)
           <input
-            type="number"
+            type="number" inputMode="numeric"
             min={0}
             className={`${INPUT} w-24`}
             value={winType.semi}
@@ -177,6 +177,8 @@ function PickBoard() {
           보관함이 비어 있습니다. “전략적 번호 추천기”에서 결과를 보관함에 저장할 수 있습니다.
         </p>
       ) : (
+        <>
+        <p className="mb-1 text-xs text-slate-500 md:hidden">← 표를 좌우로 밀어 전체 내용을 확인하세요</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="border-b border-slate-200 text-xs text-slate-500">
@@ -220,6 +222,7 @@ function PickBoard() {
             </tbody>
           </table>
         </div>
+        </>
       )}
       {error && <ErrorText>{error}</ErrorText>}
     </div>

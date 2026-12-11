@@ -2,14 +2,18 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
+  CALENDAR_REMINDER_NOTE,
   FAQ,
+  FREE_ACCESS_NOTICE,
   GLOSSARY,
+  PWA_INSTALL_GUIDE,
   REAL_WORLD_STEPS,
   QUICK_START_STEPS,
   SCREEN_GUIDE,
   searchGlossary,
   type ScreenKey,
 } from '@/lib/manual/content';
+import { downloadSaturdayReminderIcs } from '@/lib/lotto/calendar';
 import { Badge, Button } from './ui';
 
 type ChapterKey = 'start' | 'screens' | 'glossary' | 'faq';
@@ -55,14 +59,15 @@ export function UserManual({ open, onClose, onNavigate, onReopenQuickStart }: Us
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex items-end justify-center md:justify-end">
       <button type="button" aria-label="매뉴얼 닫기" onClick={onClose} className="absolute inset-0 bg-slate-900/40" />
       <aside
         role="dialog"
         aria-modal="true"
         aria-labelledby="manual-title"
-        className="relative flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+        className="relative flex h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl md:h-full md:max-w-2xl md:rounded-none"
       >
+        <div aria-hidden="true" className="mx-auto mt-2 h-1.5 w-12 shrink-0 rounded-full bg-slate-300 md:hidden" />
         <header className="flex items-start justify-between gap-3 border-b border-slate-200 p-4 sm:p-5">
           <div>
             <h2 id="manual-title" className="text-lg font-bold text-slate-900">
@@ -80,7 +85,7 @@ export function UserManual({ open, onClose, onNavigate, onReopenQuickStart }: Us
               type="button"
               aria-current={chapter === c.key ? 'page' : undefined}
               onClick={() => setChapter(c.key)}
-              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+              className={`min-h-[44px] shrink-0 touch-manipulation rounded-lg px-3 py-2 text-sm font-semibold transition ${
                 chapter === c.key ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -120,6 +125,10 @@ export function UserManual({ open, onClose, onNavigate, onReopenQuickStart }: Us
           )}
 
           {chapter === 'screens' && (
+            <>
+            <p className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">
+              휴대폰에서는 화면 아래 메뉴(추천 · 통계 · 복기 · 검증 · 데이터)로 다섯 화면을 오갑니다. 컴퓨터에서는 화면 위쪽 탭을 씁니다.
+            </p>
             <section className="grid gap-3 sm:grid-cols-2">
               {SCREEN_GUIDE.map((s) => (
                 <article key={s.key} className="flex flex-col rounded-xl border border-slate-200 p-4">
@@ -132,6 +141,7 @@ export function UserManual({ open, onClose, onNavigate, onReopenQuickStart }: Us
                 </article>
               ))}
             </section>
+            </>
           )}
 
           {chapter === 'glossary' && (
@@ -168,10 +178,34 @@ export function UserManual({ open, onClose, onNavigate, onReopenQuickStart }: Us
           )}
 
           {chapter === 'faq' && (
-            <section className="space-y-3">
+            <section className="space-y-4">
               <div className="flex flex-wrap gap-2">
+                <Badge tone="green">{FREE_ACCESS_NOTICE}</Badge>
                 <Badge tone="blue">브라우저 저장</Badge>
                 <Badge tone="amber">당첨 확률은 그대로</Badge>
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                <h3 className="font-bold text-slate-900">휴대폰 홈 화면에 설치하기</h3>
+                <p className="text-sm text-slate-600">설치하면 주소창 없이 앱처럼 전체 화면으로 열립니다.</p>
+                {PWA_INSTALL_GUIDE.map((g) => (
+                  <div key={g.device} className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-800">{g.device}</p>
+                    <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
+                      {g.steps.map((s) => (
+                        <li key={s}>{s}</li>
+                      ))}
+                    </ol>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                <h3 className="font-bold text-slate-900">토요일 마감·추첨 알림</h3>
+                <p className="text-sm text-slate-600">{CALENDAR_REMINDER_NOTE}</p>
+                <Button variant="primary" onClick={() => downloadSaturdayReminderIcs()}>
+                  토요일 마감·추첨 캘린더 알림(.ics) 등록하기
+                </Button>
               </div>
               {FAQ.map((f) => (
                 <details key={f.question} className="rounded-xl border border-slate-200 p-3">
