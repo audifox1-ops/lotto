@@ -4,7 +4,7 @@ import type { SharePayload } from './types';
 import type { WeeklyResultSummary } from './weekly';
 
 const pad = (n: number) => String(n).padStart(2, '0');
-const DISCLAIMER = '※ 로또는 매 회차 독립 추첨이며 당첨을 보장하지 않습니다.';
+export const DISCLAIMER = '※ 로또는 매 회차 독립 추첨이며 당첨을 보장하지 않습니다.';
 
 /** 용지(영수증) 단위로 묶인 게임 목록. 한 장은 최대 5게임이다. */
 export type SlipGroups = number[][][];
@@ -93,7 +93,7 @@ export function buildShareUrl(origin: string, pathname: string, p: SharePayload)
   return `${origin}${pathname}${encodeSharePayload(p)}`;
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+export function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG 생성에 실패했습니다.'))), 'image/png');
   });

@@ -51,6 +51,7 @@ import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@
 import { errorMessage, useData } from './DataProvider';
 import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, ProTag, SectionHeader, useToast } from './ui';
 import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
+import { SlipShareModal, type SlipShareSource } from './SlipShareModal';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { PresetBar } from './PresetBar';
 import { NumberPickerModal } from './NumberPickerModal';
@@ -76,6 +77,7 @@ import {
   type NumberFilterState,
 } from '@/lib/lotto/presets';
 import { shareTextOrCopy } from '@/lib/lotto/share';
+import { formatKstStamp } from '@/lib/lotto/slipShare';
 import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
@@ -426,6 +428,17 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     [slotSlips],
   );
 
+  /* 용지 이미지 공유 모달: 비어 있지 않은 용지만 A~E 순서로 넘긴다. */
+  const [slipShareOpen, setSlipShareOpen] = useState(false);
+  const [slipShareStart, setSlipShareStart] = useState<number | null>(null);
+  const slipShareSources = useMemo<SlipShareSource[]>(
+    () =>
+      (slotSlips ?? [])
+        .filter((s) => s.slots.some((g) => g !== null))
+        .map((s) => ({ slipNumber: s.slipIndex, slots: s.slots.map((g) => (g ? g.numbers : null)) })),
+    [slotSlips],
+  );
+
   /* 결과 카드용: 용지마다 A~E 슬롯을 그대로 펼친다. indices 는 평평한 results 안의 위치(선택·구매 등록에 쓴다). */
   const slotCards = useMemo(
     () =>
@@ -528,6 +541,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     commitSlips(r.slips, `${picker.slipIndex}장 ${SLOT_LABELS[picker.slotIndex]}줄을 저장했습니다.`);
     setPicker(null);
     return null;
+  }
+
+  function openSlipShare(slipIndex: number | null) {
+    setSlipShareStart(slipIndex);
+    setSlipShareOpen(true);
   }
 
   function openMarkingMode(slipIndex: number | null) {
@@ -1080,6 +1098,16 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         startSlipIndex={markingStart}
         onClose={() => setMarkingOpen(false)}
         onRegisterAll={registerAllFromMarking}
+        onShareSlip={(slipIndex) => openSlipShare(slipIndex)}
+      />
+
+      <SlipShareModal
+        open={slipShareOpen && slipShareSources.length > 0}
+        round={target}
+        slips={slipShareSources}
+        startSlipNumber={slipShareStart}
+        generatedAtKst={generatedAt ? formatKstStamp(generatedAt) : null}
+        onClose={() => setSlipShareOpen(false)}
       />
 
       {picker && (
@@ -1262,6 +1290,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             <Button onClick={() => onPng('card')}>결과 카드 PNG</Button>
             <Button onClick={() => onPng('omr')}>OMR 가이드 PNG</Button>
             <Button onClick={() => showOmr(shareSlip)}>OMR 미리보기</Button>
+            <Button variant="primary" onClick={() => openSlipShare(shareSlip)} disabled={slipShareSources.length === 0}>
+              용지 이미지 공유
+            </Button>
             {omrPreview && omrPreview.slip === shareSlip && (
               // 생성된 OMR 가이드 미리보기 (blob URL)
               // eslint-disable-next-line @next/next/no-img-element
@@ -1303,6 +1334,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                       >
                         현장 마킹
                       </Button>
+                      <Button onClick={() => openSlipShare(slip.slipIndex)}>용지 공유</Button>
                       <Button onClick={() => showOmr(slip.slipIndex)}>이 용지 OMR 보기</Button>
                       <Button onClick={() => registerIndices(selectableHere)} disabled={purchaseBusy || selectableHere.length === 0}>
                         이 용지 1장 구매 등록

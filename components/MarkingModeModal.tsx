@@ -66,6 +66,7 @@ export function MarkingModeModal({
   startSlipIndex,
   onClose,
   onRegisterAll,
+  onShareSlip,
 }: {
   open: boolean;
   round: number;
@@ -75,6 +76,8 @@ export function MarkingModeModal({
   onClose: () => void;
   /** 마지막 장에서 누르는 전체 구매 등록. 없으면 마지막 장에서 '마킹 완료'로 닫는다. */
   onRegisterAll?: () => void;
+  /** 현재 장의 복권 용지 이미지를 공유한다. 없으면 공유 버튼을 숨긴다. */
+  onShareSlip?: (slipIndex: number) => void;
 }) {
   const [current, setCurrent] = useState(0);
   const [marked, setMarked] = useState<Set<string>>(new Set());
@@ -188,13 +191,24 @@ export function MarkingModeModal({
             </p>
             <p className="text-sm font-semibold text-blue-100">{round}회 · 마킹 {markedInSlip}/{activeCount}게임 완료</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] min-w-[44px] shrink-0 touch-manipulation rounded-xl bg-white px-4 py-2 text-base font-extrabold text-slate-900"
-          >
-            닫기
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {onShareSlip && (
+              <button
+                type="button"
+                onClick={() => onShareSlip(slip.slipIndex)}
+                className="min-h-[44px] touch-manipulation rounded-xl bg-amber-300 px-3 py-2 text-sm font-extrabold text-slate-900"
+              >
+                이 장 이미지 공유
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] min-w-[44px] touch-manipulation rounded-xl bg-white px-4 py-2 text-base font-extrabold text-slate-900"
+            >
+              닫기
+            </button>
+          </div>
         </div>
         <p className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-bold ${wakeBadge.tone}`} role="status">
           {wakeBadge.text}
