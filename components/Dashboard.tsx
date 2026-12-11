@@ -31,7 +31,8 @@ import {
 import { ballColor, LONG_ABSENCE } from '@/lib/lotto/constants';
 import { useData } from './DataProvider';
 import { DeepPanels, type DeepView } from './DeepPanels';
-import { Badge, BallRow, Card, Stat } from './ui';
+import { Badge, BallRow, Card, InfoTooltip, SectionHeader, Stat } from './ui';
+import { termHelp } from '@/lib/manual/content';
 
 type RangeKey = 'all' | '100' | '50' | '20';
 const RANGES: { key: RangeKey; label: string }[] = [
@@ -43,7 +44,7 @@ const RANGES: { key: RangeKey; label: string }[] = [
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-function ChartBox({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
+function ChartBox({ title, children, note }: { title: ReactNode; children: ReactNode; note?: string }) {
   return (
     <div className="rounded-xl border border-slate-200 p-3">
       <h3 className="mb-2 text-sm font-semibold text-slate-700">{title}</h3>
@@ -304,7 +305,15 @@ function BasicDashboard() {
               </BarChart>
             </ResponsiveContainer>
           </ChartBox>
-          <ChartBox title="AC값 분포 (회차 수)" note="AC 6 이하 조합은 역사적으로 드뭅니다.">
+          <ChartBox
+            title={
+              <>
+                AC값 분포 (회차 수)
+                <InfoTooltip title="AC값 (산술적 복잡도)" text={termHelp('AC값 (산술적 복잡도)')} />
+              </>
+            }
+            note="AC 6 이하 조합은 역사적으로 드뭅니다."
+          >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={acData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -341,6 +350,22 @@ function BasicDashboard() {
 
 type DashboardTab = 'basic' | DeepView;
 
+const DASHBOARD_HEADER: Record<DashboardTab, { title: string; description: string }> = {
+  basic: { title: '기본 통계', description: '과거 회차의 출현 빈도, 미출현 주기, 조합 패턴을 한눈에 봅니다.' },
+  structure: {
+    title: '관계망 & 구조 심화',
+    description: '번호끼리 함께 나온 정도와 복권 용지 위 모양 패턴을 봅니다.',
+  },
+  randomness: {
+    title: '무작위성 통계 검정',
+    description: '번호 출현이 우연의 범위인지 통계 검정으로 확인합니다.',
+  },
+  dilution: {
+    title: '당첨금 희석 & 자동·수동 분석',
+    description: '많이 고른 패턴과 자동·수동 배출 차이를 보고, 내 조합의 희석 위험을 진단합니다.',
+  },
+};
+
 const DASHBOARD_TABS: { key: DashboardTab; label: string }[] = [
   { key: 'basic', label: '기본 통계' },
   { key: 'structure', label: '관계망 & 구조 심화' },
@@ -352,6 +377,7 @@ export function Dashboard() {
   const [tab, setTab] = useState<DashboardTab>('basic');
   return (
     <div className="space-y-4">
+      <SectionHeader title={DASHBOARD_HEADER[tab].title} description={DASHBOARD_HEADER[tab].description} />
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="대시보드 분석 종류">
         {DASHBOARD_TABS.map((t) => (
           <button

@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { runBacktest, type BacktestReport } from '@/lib/lotto/validation';
 import { errorMessage, useData } from './DataProvider';
-import { Badge, Button, Card, ErrorText, Stat } from './ui';
+import { Badge, Button, Card, ErrorText, InfoTooltip, SectionHeader, Stat } from './ui';
+import { termHelp } from '@/lib/manual/content';
 
 const K_OPTIONS = [30, 50, 100] as const;
 const GAME_OPTIONS = [10, 20, 50] as const;
@@ -59,7 +60,19 @@ export function Lab() {
 
   return (
     <div className="space-y-4">
-      <Card title="전진 분석 백테스팅 (Walk-forward)">
+      <SectionHeader
+        title="알고리즘 검증"
+        description="추천 방식이 과거에 무작위 번호보다 나았는지, 미래 데이터를 엿보지 않는 방식으로 확인합니다."
+      />
+
+      <Card
+        title={
+          <>
+            전진 분석 백테스팅 (Walk-forward)
+            <InfoTooltip title="Walk-Forward 백테스팅" text={termHelp('Walk-Forward 백테스팅')} />
+          </>
+        }
+      >
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <p className="mb-1 text-sm font-semibold text-slate-700">최근 K회차 검증</p>

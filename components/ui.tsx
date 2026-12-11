@@ -3,12 +3,17 @@
 import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ballColor } from '@/lib/lotto/constants';
 
+/** 공 한 개. 공식 색상 위에 얇은 상단 하이라이트를 올려 입체감을 준다. */
 export function Ball({ n, size = 'md', dim = false }: { n: number; size?: 'sm' | 'md' | 'lg'; dim?: boolean }) {
   const dims = size === 'sm' ? 'h-7 w-7 text-xs' : size === 'lg' ? 'h-14 w-14 text-xl' : 'h-10 w-10 text-sm sm:h-11 sm:w-11 sm:text-base';
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-full font-bold text-slate-900 shadow-inner ${dims}`}
-      style={{ backgroundColor: ballColor(n), opacity: dim ? 0.35 : 1 }}
+      className={`inline-flex shrink-0 items-center justify-center rounded-full border border-black/10 font-bold text-slate-900 shadow-inner ${dims}`}
+      style={{
+        backgroundColor: ballColor(n),
+        backgroundImage: 'linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 55%)',
+        opacity: dim ? 0.35 : 1,
+      }}
     >
       {String(n).padStart(2, '0')}
     </span>
@@ -25,6 +30,105 @@ export function BallRow({ numbers, size, dimNumbers }: { numbers: number[]; size
   );
 }
 
+/** 정보 아이콘 (?). 호버(마우스)·클릭(터치 포함)으로 쉬운 설명을 띄우고, 바깥을 누르거나 Esc 로 닫는다. */
+export function InfoTooltip({ title, text, className = '' }: { title?: string; text: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const [hover, setHover] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent | TouchEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('touchstart', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('touchstart', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const visible = open || hover;
+  return (
+    <span
+      ref={wrapRef}
+      className={`relative inline-flex items-center align-middle ${className}`}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') setHover(true);
+      }}
+      onPointerLeave={() => setHover(false)}
+    >
+      <button
+        type="button"
+        aria-label={`${title ?? '용어'} 설명 보기`}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-400 text-[10px] font-bold leading-none text-slate-500 transition hover:border-blue-600 hover:text-blue-700"
+      >
+        ?
+      </button>
+      {visible && (
+        <span
+          role="tooltip"
+          className="absolute left-1/2 top-full z-30 mt-2 w-64 max-w-[80vw] -translate-x-1/2 rounded-xl bg-slate-900 p-3 text-left text-xs font-normal leading-relaxed text-white shadow-lg"
+        >
+          {title && <span className="mb-1 block font-bold">{title}</span>}
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** 섹션 제목 줄: 제목 · 선택적 설명 · 선택적 정보 아이콘 · 우측 액션 */
+export function SectionHeader({
+  title,
+  description,
+  info,
+  action,
+}: {
+  title: string;
+  description?: ReactNode;
+  info?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2 className="flex flex-wrap items-center text-base font-bold text-slate-900 sm:text-lg">
+          {title}
+          {info && <InfoTooltip title={title} text={info} />}
+        </h2>
+        {description && <p className="mt-1 text-sm text-slate-600">{description}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+const TRUST_TONES = {
+  verified: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  independent: 'bg-blue-50 text-blue-800 ring-blue-200',
+  fresh: 'bg-slate-100 text-slate-700 ring-slate-200',
+  caution: 'bg-amber-50 text-amber-800 ring-amber-200',
+} as const;
+
+/** 신뢰 상태 배지: 검증됨 · 독립시행 기준 · 최신 상태 · 주의 */
+export function TrustBadge({ kind = 'verified', children }: { kind?: keyof typeof TRUST_TONES; children: ReactNode }) {
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${TRUST_TONES[kind]}`}>
+      <span aria-hidden="true">●</span>
+      {children}
+    </span>
+  );
+}
+
 export function Card({
   title,
   action,
@@ -37,10 +141,10 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${className}`}>
+    <section className={`rounded-xl border border-slate-200/90 bg-white p-5 shadow-card sm:p-6 ${className}`}>
       {(title || action) && (
-        <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          {title && <h2 className="text-base font-bold text-slate-900 sm:text-lg">{title}</h2>}
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {title && <h2 className="flex flex-wrap items-center text-base font-bold text-slate-900 sm:text-lg">{title}</h2>}
           {action}
         </header>
       )}
@@ -51,10 +155,10 @@ export function Card({
 
 const TONES = {
   slate: 'bg-slate-100 text-slate-700',
-  amber: 'bg-amber-100 text-amber-800',
-  blue: 'bg-blue-100 text-blue-800',
-  red: 'bg-rose-100 text-rose-700',
-  green: 'bg-emerald-100 text-emerald-800',
+  amber: 'bg-amber-50 text-amber-800',
+  blue: 'bg-blue-50 text-blue-800',
+  red: 'bg-rose-50 text-rose-700',
+  green: 'bg-emerald-50 text-emerald-800',
 } as const;
 
 export function Badge({ tone = 'slate', children }: { tone?: keyof typeof TONES; children: ReactNode }) {
@@ -71,7 +175,7 @@ export function Button({
   const base =
     'inline-flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40';
   const styles: Record<ButtonVariant, string> = {
-    primary: 'bg-blue-600 text-white shadow hover:bg-blue-700',
+    primary: 'bg-blue-700 text-white shadow-sm hover:bg-blue-800',
     ghost: 'border border-slate-300 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-700',
     danger: 'border border-rose-300 bg-white text-rose-600 hover:bg-rose-50',
   };

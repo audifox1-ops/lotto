@@ -8,7 +8,7 @@ import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser
 import { fetchNewDraws } from '@/lib/sync';
 import type { Draw } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
-import { Badge, BallRow, Button, Card, ErrorText, Stat, downloadBlob, useToast } from './ui';
+import { Badge, BallRow, Button, Card, ErrorText, SectionHeader, Stat, downloadBlob, useToast } from './ui';
 
 const INPUT = 'rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
 
@@ -310,6 +310,11 @@ export function DataManager() {
 
   return (
     <div className="space-y-4">
+      <SectionHeader
+        title="데이터 관리"
+        description="토요일 추첨 후 최신 회차를 동기화하고, 필요하면 직접 입력하거나 백업합니다."
+      />
+
       <Card title="데이터 현황">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="총 회차 수" value={draws.length.toLocaleString('ko-KR')} />

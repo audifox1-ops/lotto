@@ -13,10 +13,17 @@ export const viewport: Viewport = {
   themeColor: '#1e3a8a',
 };
 
+/** 한글 가독성이 높은 Pretendard 웹폰트 (CDN). 불러오지 못하면 시스템 산세리프로 대체된다. */
+const PRETENDARD_CSS = 'https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css';
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ko">
-      <body className="min-h-screen bg-slate-100 text-slate-800 antialiased">{children}</body>
+      <head>
+        {/* eslint-disable-next-line @next/next/no-css-tags */}
+        <link rel="stylesheet" href={PRETENDARD_CSS} />
+      </head>
+      <body className="min-h-screen bg-slate-50 font-sans text-slate-800 antialiased">{children}</body>
     </html>
   );
 }

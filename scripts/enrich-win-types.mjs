@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * 1등 배출 방식(자동·수동·반자동) 당첨자 수를 동행복권 회차 상세 페이지에서 모아
  * public/data/lotto_initial.tsv 에 채워 넣는 로컬 일괄 보강 CLI.
