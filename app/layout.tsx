@@ -5,6 +5,15 @@ import './globals.css';
 export const metadata: Metadata = {
   title: '로또 6/45 통계 분석 & 번호 추천',
   description: '역대 당첨 데이터를 분석하고, 조건을 맞춘 번호 세트를 만들어 저장·공유하는 로또 6/45 도구',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: '로또분석랩',
+  },
+  icons: {
+    apple: '/icons/icon-192.png',
+  },
 };
 
 export const viewport: Viewport = {

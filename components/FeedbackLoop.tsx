@@ -21,7 +21,9 @@ import {
 import type { Draw, FailureTag, FeedbackLog, GameSource, PurchaseTicket, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
 import { QrScannerModal } from './QrScannerModal';
-import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, SectionHeader, Stat } from './ui';
+import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
+import { LedgerCard } from './LedgerCard';
+import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-14 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm';
@@ -772,6 +774,8 @@ export function FeedbackLoop() {
   const { feedbackError, storeInfo, addTicket } = useData();
   const [qrOpen, setQrOpen] = useState(false);
   const [qrNotice, setQrNotice] = useState<string | null>(null);
+  const planStatus = getActivePlanStatus();
+  const adaptiveOpen = canAccessFeature('adaptive_feedback', planStatus.tier);
 
   return (
     <div className="space-y-4">
@@ -780,6 +784,18 @@ export function FeedbackLoop() {
         description="산 번호를 등록하면 추첨 후 자동으로 채점하고, 낙첨 원인을 분석해 다음 추천에 조금씩 반영합니다."
       />
 
+      <LedgerCard />
+
+      {!adaptiveOpen && (
+        <Card title={<span className="inline-flex flex-wrap items-center gap-2">자가학습 복기 <ProTag unlocked={false} /></span>}>
+          <p className="text-sm text-slate-700">
+            구매 복기와 자가학습 보정은 Pro 요금제에서 사용할 수 있습니다. 누적 로또 가계부는 계속 확인할 수 있습니다.
+          </p>
+        </Card>
+      )}
+
+      {adaptiveOpen && (
+        <>
       <Card title="이 기능이 하는 일">
         <div className="space-y-2 text-sm text-slate-700">
           <p>
@@ -851,6 +867,8 @@ export function FeedbackLoop() {
       <p className="text-center text-xs text-slate-400">
         선택 게임과 당첨 번호의 일치 여부는 추첨 결과가 반영된 뒤에 계산됩니다. 상금은 회차별 공식 1·2·3·4·5등 금액을 기준으로 합니다.
       </p>
+        </>
+      )}
     </div>
   );
 }

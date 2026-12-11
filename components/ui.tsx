@@ -165,6 +165,22 @@ export function Badge({ tone = 'slate', children }: { tone?: keyof typeof TONES;
   return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${TONES[tone]}`}>{children}</span>;
 }
 
+/**
+ * 확장 기능 표시 태그. 베타 기간에는 잠기지 않으므로 'PRO'만 보이고,
+ * 등급이 부족한 상태(unlocked=false)에서만 '잠금'을 덧붙인다.
+ */
+export function ProTag({ unlocked = true }: { unlocked?: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center rounded px-1.5 py-px text-[10px] font-bold tracking-wide ring-1 ring-inset ${
+        unlocked ? 'bg-navy-900 text-amber-200 ring-navy-700' : 'bg-slate-100 text-slate-500 ring-slate-300'
+      }`}
+    >
+      {unlocked ? 'PRO' : 'PRO 잠금'}
+    </span>
+  );
+}
+
 type ButtonVariant = 'primary' | 'ghost' | 'danger';
 
 export function Button({

@@ -43,7 +43,9 @@ import { scoreAntiCrowd } from '@/lib/lotto/deepAnalytics';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
-import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, SectionHeader, useToast } from './ui';
+import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, ProTag, SectionHeader, useToast } from './ui';
+import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
+import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
@@ -211,18 +213,35 @@ function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profileRound
   );
 }
 
-function BudgetPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function BudgetPicker({
+  value,
+  onChange,
+  maxKrw,
+  multiSlipOpen,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  /** 현재 요금제에서 허용하는 최대 금액 */
+  maxKrw: number;
+  /** 다중 용지(5,000원 초과) 기능이 열려 있는지 */
+  multiSlipOpen: boolean;
+}) {
   const layout = budgetLayout(value);
   return (
     <div className="space-y-2">
-      <p className="text-sm font-bold text-slate-800">예산 선택 (5,000원 단위)</p>
+      <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-800">
+        예산 선택 (5,000원 단위)
+        {maxKrw > BUDGET_MIN_KRW && <ProTag unlocked={multiSlipOpen} />}
+      </p>
       <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
         {BUDGET_OPTIONS.map((b) => (
           <button
             key={b}
             type="button"
+            disabled={b > maxKrw}
+            title={b > maxKrw ? '현재 요금제에서 사용할 수 없는 예산입니다 (Pro 전용)' : undefined}
             onClick={() => onChange(b)}
-            className={`rounded-lg border px-1 py-2 text-xs font-semibold transition ${
+            className={`rounded-lg border px-1 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
               value === b ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'
             }`}
           >
@@ -237,10 +256,19 @@ function BudgetPicker({ value, onChange }: { value: number; onChange: (v: number
   );
 }
 
-export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void }) {
+/** 공유 링크에서 넘어온 조합. token 이 바뀔 때마다 한 번 반영한다. */
+export interface RecommenderSeed {
+  token: number;
+  numbers: number[];
+}
+
+export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => void; seed?: RecommenderSeed | null }) {
   const { draws, latestRound, store, refreshPicks, profile, feedbackLogs, tickets, addTicketsBatch } = useData();
   const defaults = useMemo(() => defaultFilters(draws), [draws]);
   const [toast, notify] = useToast();
+  const planStatus = getActivePlanStatus();
+  const multiSlipOpen = canAccessFeature('multi_slip_budget', planStatus.tier);
+  const markingAllowed = canAccessFeature('store_marking_mode', planStatus.tier);
 
   /* 자율 분석: 회차 수·최신 회차·복기 기록 수로만 갱신한다 (스펙의 메모이제이션 키). */
   const plan = useMemo<AutoPilotPlan | null>(
@@ -298,6 +326,42 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
     [purchaseTarget, latestRound],
   );
   const slips = useMemo(() => (results ? groupBySlip(results) : []), [results]);
+
+  /* 현장 마킹 모드: 모달에 넘길 용지 목록과 열림 상태 */
+  const [markingOpen, setMarkingOpen] = useState(false);
+  const [markingStart, setMarkingStart] = useState<number | null>(null);
+  const markingSlips = useMemo<MarkingSlip[]>(
+    () =>
+      results
+        ? groupBySlip(results).map((s) => ({ slipIndex: s.slipIndex, games: s.indices.map((i) => results[i].numbers) }))
+        : [],
+    [results],
+  );
+
+  function openMarkingMode(slipIndex: number | null) {
+    setMarkingStart(slipIndex);
+    setMarkingOpen(true);
+  }
+
+  async function registerAllFromMarking() {
+    if (!results) return;
+    setMarkingOpen(false);
+    await registerIndices(results.map((_, i) => i));
+  }
+
+  /* 현재 요금제 상한을 넘는 예산이 남아 있으면 상한으로 맞춘다. */
+  useEffect(() => {
+    if (budgetKrw > planStatus.policy.maxBudgetKrw) setBudgetKrw(planStatus.policy.maxBudgetKrw);
+  }, [budgetKrw, planStatus.policy.maxBudgetKrw]);
+
+  /* 공유 링크의 조합 중 번호 5개를 수동 설정의 고정수로 채운다 (token 이 바뀔 때마다 한 번). */
+  useEffect(() => {
+    if (!seed) return;
+    setEngine('manual');
+    setFixedText(seed.numbers.slice(0, MAX_FIXED).join(', '));
+    notify('공유받은 조합의 번호 5개를 고정수로 채웠습니다. 나머지 번호를 추천받을 수 있어요.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed?.token]);
 
   useEffect(() => {
     return () => {
@@ -548,7 +612,12 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
       {/* 1. 예산 · 자동 추천 */}
       <Card title={engine === 'auto' ? '1. 자율 분석 추천 (자동)' : '1. 수동 설정 적용 중'}>
         <div className="space-y-4">
-          <BudgetPicker value={budgetKrw} onChange={setBudgetKrw} />
+          <BudgetPicker
+            value={budgetKrw}
+            onChange={setBudgetKrw}
+            maxKrw={planStatus.policy.maxBudgetKrw}
+            multiSlipOpen={multiSlipOpen}
+          />
           {budgetError && <ErrorText>{budgetError}</ErrorText>}
 
           <div className="grid gap-3 md:grid-cols-2">
@@ -747,12 +816,32 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
         </div>
       </details>
 
+      <MarkingModeModal
+        open={markingOpen && markingSlips.length > 0}
+        round={target}
+        slips={markingSlips}
+        startSlipIndex={markingStart}
+        onClose={() => setMarkingOpen(false)}
+        onRegisterAll={registerAllFromMarking}
+      />
+
       {/* 3. 결과 */}
       {results && (
         <Card
           title={`추천 결과 · ${target}회 대상 · ${results.length}게임 · ${slips.length}장`}
           action={
             <div className="flex flex-wrap gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                <Button
+                  variant="primary"
+                  onClick={() => openMarkingMode(null)}
+                  disabled={!markingAllowed}
+                  title={markingAllowed ? '복권방에서 화면을 보며 용지에 마킹합니다' : 'Pro 요금제에서 사용할 수 있습니다'}
+                >
+                  복권방 마킹 모드
+                </Button>
+                <ProTag unlocked={markingAllowed} />
+              </span>
               <Button onClick={() => onCopy('memo')}>메모 복사</Button>
               <Button onClick={() => onCopy('kakao')}>카카오톡 복사</Button>
               <Button onClick={() => onCopy('link')}>공유 링크</Button>
@@ -883,6 +972,13 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
                       <Badge tone="green">1장 등록 완료</Badge>
                     ) : null}
                     <span className="ml-auto flex flex-wrap gap-2">
+                      <Button
+                        onClick={() => openMarkingMode(slip.slipIndex)}
+                        disabled={!markingAllowed}
+                        title={markingAllowed ? undefined : 'Pro 요금제에서 사용할 수 있습니다'}
+                      >
+                        현장 마킹
+                      </Button>
                       <Button onClick={() => showOmr(slip.slipIndex)}>이 용지 OMR 보기</Button>
                       <Button onClick={() => registerIndices(selectableHere)} disabled={purchaseBusy || selectableHere.length === 0}>
                         이 용지 1장 구매 등록

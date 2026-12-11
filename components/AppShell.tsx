@@ -3,7 +3,8 @@
 import { useCallback, useState } from 'react';
 import { Button, Card, ErrorText, BallRow, TrustBadge } from './ui';
 import { Dashboard } from './Dashboard';
-import { Recommender } from './Recommender';
+import { Recommender, type RecommenderSeed } from './Recommender';
+import { getActivePlanStatus } from '@/lib/plan';
 import { Lab } from './Lab';
 import { DataManager } from './DataManager';
 import { FeedbackLoop } from './FeedbackLoop';
@@ -84,6 +85,8 @@ export function AppShell() {
   const [tab, setTab] = useState<ScreenKey>('reco');
   const [manualOpen, setManualOpen] = useState(false);
   const [reopenToken, setReopenToken] = useState(0);
+  const [seed, setSeed] = useState<RecommenderSeed | null>(null);
+  const plan = getActivePlanStatus();
 
   const closeManual = useCallback(() => setManualOpen(false), []);
 
@@ -130,6 +133,11 @@ export function AppShell() {
                 {data.storeInfo.label}
               </span>
             )}
+            {plan.isBetaFreeOpen && (
+              <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-blue-100 ring-1 ring-inset ring-white/20">
+                베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setManualOpen(true)}
@@ -155,7 +163,12 @@ export function AppShell() {
 
       {data.status === 'ready' && (
         <div className="space-y-4">
-          <SharedBanner />
+          <SharedBanner
+            onUseRecommender={(numbers) => {
+              setSeed({ token: Date.now(), numbers });
+              setTab('reco');
+            }}
+          />
           {data.delta && <DeltaBanner delta={data.delta} onDismiss={data.dismissDelta} />}
           {data.autoSyncNotice && (
             <div
@@ -186,7 +199,7 @@ export function AppShell() {
           </nav>
 
           {tab === 'dash' && <Dashboard />}
-          {tab === 'reco' && <Recommender onOpenFeedback={() => setTab('feedback')} />}
+          {tab === 'reco' && <Recommender onOpenFeedback={() => setTab('feedback')} seed={seed} />}
           {tab === 'lab' && <Lab />}
           {tab === 'feedback' && <FeedbackLoop />}
           {tab === 'data' && <DataManager />}
