@@ -47,6 +47,15 @@ import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTo
 import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { PresetBar } from './PresetBar';
+import {
+  applyPresetWithHistory,
+  clearNumbersWithHistory,
+  createNumberFilterState,
+  editNumberFilterManually,
+  hasNumberFilterValues,
+  undoNumberFilter,
+  type NumberFilterState,
+} from '@/lib/lotto/presets';
 import { shareTextOrCopy } from '@/lib/lotto/share';
 import { termHelp } from '@/lib/manual/content';
 
@@ -282,8 +291,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   /* 공통 입력 */
   const [engine, setEngine] = useState<'auto' | 'manual'>('auto');
   const [budgetKrw, setBudgetKrw] = useState(BUDGET_MIN_KRW);
-  const [fixedText, setFixedText] = useState('');
-  const [excludedText, setExcludedText] = useState('');
+  // 고정수·제외수 입력값과 프리셋 되돌리기 기록은 한 상태에서만 관리한다 (칩 표시와 실제 값이 어긋나지 않도록).
+  const [filterState, setFilterState] = useState<NumberFilterState>(createNumberFilterState);
+  const fixedText = filterState.current.fixed;
+  const excludedText = filterState.current.excluded;
+  const activePresetId = filterState.current.activePresetId;
   const [reroll, setReroll] = useState(0);
   const [antiCrowdOn, setAntiCrowdOn] = useState(false);
 
@@ -360,7 +372,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   useEffect(() => {
     if (!seed) return;
     setEngine('manual');
-    setFixedText(seed.numbers.slice(0, MAX_FIXED).join(', '));
+    const seededFixed = seed.numbers.slice(0, MAX_FIXED).join(', ');
+    setFilterState((s) => editNumberFilterManually(s, seededFixed, s.current.excluded));
     notify('공유받은 조합의 번호 5개를 고정수로 채웠습니다. 나머지 번호를 추천받을 수 있어요.');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.token]);
@@ -636,10 +649,25 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             fixed={fixed}
             excluded={excluded}
             onApply={(nextFixed, nextExcluded) => {
-              setFixedText(nextFixed.join(', '));
-              setExcludedText(nextExcluded.join(', '));
+              setFilterState((s) => editNumberFilterManually(s, nextFixed.join(', '), nextExcluded.join(', ')));
             }}
             notify={notify}
+            activePresetId={activePresetId}
+            onPresetTap={(presetId, nextFixed, nextExcluded) => {
+              setFilterState((s) =>
+                applyPresetWithHistory(s, presetId, nextFixed.join(', '), nextExcluded.join(', ')),
+              );
+            }}
+            canUndo={filterState.prevSnapshot !== null}
+            onUndo={() => {
+              setFilterState((s) => undoNumberFilter(s));
+              notify('직전 고정수·제외수 상태로 되돌렸습니다.');
+            }}
+            hasValues={hasNumberFilterValues(filterState)}
+            onClear={() => {
+              setFilterState((s) => clearNumbersWithHistory(s));
+              notify('고정수·제외수를 모두 비웠습니다. 되돌리기로 복구할 수 있어요.');
+            }}
           />
 
           <div className="grid gap-3 md:grid-cols-2">
@@ -648,7 +676,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 placeholder="예: 7, 14, 21"
                 value={fixedText}
-                onChange={(e) => setFixedText(e.target.value)}
+                onChange={(e) => setFilterState((s) => editNumberFilterManually(s, e.target.value, s.current.excluded))}
               />
             </Section>
             <Section title={`제외수 (최대 ${MAX_EXCLUDED}개, 선택)`}>
@@ -656,7 +684,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 placeholder="예: 13, 42"
                 value={excludedText}
-                onChange={(e) => setExcludedText(e.target.value)}
+                onChange={(e) => setFilterState((s) => editNumberFilterManually(s, s.current.fixed, e.target.value))}
               />
             </Section>
           </div>

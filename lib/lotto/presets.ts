@@ -162,6 +162,76 @@ export function mergePresetsForRestore(
   return { list, added };
 }
 
+/* ------------------------------------------------------------ 되돌리기 · 초기화 상태 전환 (순수 함수) */
+
+export const BUILTIN_PRESET_RECENT3 = 'builtin:recent3';
+export const BUILTIN_PRESET_TOP10 = 'builtin:top10';
+
+/** 고정수·제외수 입력란의 한 시점 값. 입력란 문자열 그대로 보관한다. */
+export interface NumberFilterSnapshot {
+  fixed: string;
+  excluded: string;
+  /** 지금 적용 중인 프리셋 id. 내장은 BUILTIN_PRESET_*, 사용자 프리셋은 프리셋 id. 직접 수정하면 null. */
+  activePresetId: string | null;
+}
+
+/** 현재 값과, 되돌리기로 돌아갈 직전 상태를 함께 든다. */
+export interface NumberFilterState {
+  current: NumberFilterSnapshot;
+  prevSnapshot: NumberFilterSnapshot | null;
+}
+
+export const EMPTY_NUMBER_FILTER_SNAPSHOT: NumberFilterSnapshot = { fixed: '', excluded: '', activePresetId: null };
+
+export function createNumberFilterState(): NumberFilterState {
+  return { current: EMPTY_NUMBER_FILTER_SNAPSHOT, prevSnapshot: null };
+}
+
+/** 고정수나 제외수 입력란에 무엇이든 들어 있으면 true. */
+export function hasNumberFilterValues(state: NumberFilterState): boolean {
+  return state.current.fixed.trim() !== '' || state.current.excluded.trim() !== '';
+}
+
+/**
+ * 프리셋 칩을 탭했을 때의 상태 전환.
+ * - 이미 활성인 칩을 다시 탭하면 해제한다. 직전 상태가 있으면 그 상태로, 없으면 빈 값으로 돌아간다.
+ *   해제 직전 상태(프리셋이 적용된 값)는 prevSnapshot 에 남겨, 되돌리기로 다시 적용할 수 있게 한다.
+ * - 다른 프리셋을 탭하면 현재 상태를 prevSnapshot 에 저장하고 새 값을 적용한다.
+ */
+export function applyPresetWithHistory(
+  state: NumberFilterState,
+  presetId: string,
+  nextFixed: string,
+  nextExcluded: string,
+): NumberFilterState {
+  const { current, prevSnapshot } = state;
+  if (current.activePresetId === presetId) {
+    return { current: prevSnapshot ?? EMPTY_NUMBER_FILTER_SNAPSHOT, prevSnapshot: current };
+  }
+  return {
+    current: { fixed: nextFixed, excluded: nextExcluded, activePresetId: presetId },
+    prevSnapshot: current,
+  };
+}
+
+/** 입력란을 모두 비운다. 이미 비어 있으면 상태를 그대로 돌려준다. 비우기 전 값은 prevSnapshot 에 저장한다. */
+export function clearNumbersWithHistory(state: NumberFilterState): NumberFilterState {
+  if (!hasNumberFilterValues(state)) return state;
+  return { current: EMPTY_NUMBER_FILTER_SNAPSHOT, prevSnapshot: state.current };
+}
+
+/** 직전 상태(prevSnapshot)로 정확히 복원하고, prevSnapshot 은 비운다. 되돌릴 상태가 없으면 그대로. */
+export function undoNumberFilter(state: NumberFilterState): NumberFilterState {
+  if (state.prevSnapshot === null) return state;
+  return { current: state.prevSnapshot, prevSnapshot: null };
+}
+
+/** 입력란을 직접 고쳤을 때. 프리셋 활성 표시를 해제해 칩과 실제 값이 어긋나지 않게 한다. 직전 상태는 그대로 둔다. */
+export function editNumberFilterManually(state: NumberFilterState, fixed: string, excluded: string): NumberFilterState {
+  if (state.current.fixed === fixed && state.current.excluded === excluded) return state;
+  return { current: { fixed, excluded, activePresetId: null }, prevSnapshot: state.prevSnapshot };
+}
+
 /* ------------------------------------------------------------ localStorage */
 
 export function loadPresets(): NumberPreset[] {

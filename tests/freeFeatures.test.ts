@@ -14,6 +14,15 @@ import {
   serializePresetList,
   top10HotExclude,
   validatePresetInput,
+  applyPresetWithHistory,
+  BUILTIN_PRESET_RECENT3,
+  BUILTIN_PRESET_TOP10,
+  clearNumbersWithHistory,
+  createNumberFilterState,
+  editNumberFilterManually,
+  hasNumberFilterValues,
+  undoNumberFilter,
+  type NumberFilterState,
   type NumberPreset,
 } from '../lib/lotto/presets';
 import {
@@ -144,6 +153,73 @@ describe('스마트 프리셋: 사용자 프리셋 CRUD', () => {
 });
 
 /* ------------------------------------------------------------ 가계부 */
+
+describe('프리셋 되돌리기 · 초기화 상태 전환', () => {
+  /** 사용자가 직접 입력한 고정수·제외수가 있는 시작 상태 */
+  function withManualInput(): NumberFilterState {
+    return editNumberFilterManually(createNumberFilterState(), '3, 9, 21', '40, 41');
+  }
+
+  it('수동 번호를 넣은 상태에서 프리셋을 적용하고 되돌리면 수동 번호가 100% 복원된다', () => {
+    const manual = withManualInput();
+    const applied = applyPresetWithHistory(manual, BUILTIN_PRESET_RECENT3, '3, 21', '1, 2, 5');
+    expect(applied.current).toEqual({ fixed: '3, 21', excluded: '1, 2, 5', activePresetId: BUILTIN_PRESET_RECENT3 });
+
+    const restored = undoNumberFilter(applied);
+    expect(restored.current).toEqual({ fixed: '3, 9, 21', excluded: '40, 41', activePresetId: null });
+    expect(restored.prevSnapshot).toBeNull();
+  });
+
+  it('활성화된 프리셋 칩을 한 번 더 탭하면 직전 상태로 돌아간다', () => {
+    const manual = withManualInput();
+    const applied = applyPresetWithHistory(manual, BUILTIN_PRESET_TOP10, '3, 9', '7, 8');
+    const toggledOff = applyPresetWithHistory(applied, BUILTIN_PRESET_TOP10, '', '');
+    expect(toggledOff.current).toEqual({ fixed: '3, 9, 21', excluded: '40, 41', activePresetId: null });
+  });
+
+  it('직전 상태가 없는 칩을 해제하면 빈 값이 된다', () => {
+    const fresh = createNumberFilterState();
+    const applied = applyPresetWithHistory(fresh, BUILTIN_PRESET_RECENT3, '', '1, 2');
+    const toggledOff = applyPresetWithHistory(applied, BUILTIN_PRESET_RECENT3, '', '');
+    expect(toggledOff.current).toEqual({ fixed: '', excluded: '', activePresetId: null });
+  });
+
+  it('다른 프리셋을 탭하면 활성 칩이 바뀌고, 되돌리기는 그 전 상태로 돌아간다', () => {
+    const manual = withManualInput();
+    const first = applyPresetWithHistory(manual, BUILTIN_PRESET_RECENT3, '3', '1');
+    const second = applyPresetWithHistory(first, BUILTIN_PRESET_TOP10, '9', '7');
+    expect(second.current.activePresetId).toBe(BUILTIN_PRESET_TOP10);
+    expect(undoNumberFilter(second).current).toEqual(first.current);
+  });
+
+  it('[초기화]는 고정수·제외수를 모두 비우고, 직후 되돌리기로 초기화 전 값을 복원한다', () => {
+    const manual = withManualInput();
+    const applied = applyPresetWithHistory(manual, BUILTIN_PRESET_RECENT3, '3', '1, 2');
+    const cleared = clearNumbersWithHistory(applied);
+    expect(cleared.current).toEqual({ fixed: '', excluded: '', activePresetId: null });
+    expect(hasNumberFilterValues(cleared)).toBe(false);
+
+    const restored = undoNumberFilter(cleared);
+    expect(restored.current).toEqual(applied.current);
+  });
+
+  it('이미 비어 있는 상태에서 초기화하면 상태가 바뀌지 않는다', () => {
+    const fresh = createNumberFilterState();
+    expect(clearNumbersWithHistory(fresh)).toBe(fresh);
+  });
+
+  it('입력란을 직접 고치면 활성 프리셋 표시가 해제된다', () => {
+    const applied = applyPresetWithHistory(withManualInput(), BUILTIN_PRESET_RECENT3, '3', '1');
+    const edited = editNumberFilterManually(applied, '3, 4', '1');
+    expect(edited.current.activePresetId).toBeNull();
+    expect(edited.current.fixed).toBe('3, 4');
+  });
+
+  it('같은 값으로 다시 입력된 경우 상태는 그대로다', () => {
+    const manual = withManualInput();
+    expect(editNumberFilterManually(manual, manual.current.fixed, manual.current.excluded)).toBe(manual);
+  });
+});
 
 describe('가계부: 여러 회차 합계와 대기 분리', () => {
   const tickets: PurchaseTicket[] = [
