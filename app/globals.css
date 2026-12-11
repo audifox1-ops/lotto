@@ -57,3 +57,241 @@ label,
 .overflow-locked {
   position: relative;
 }
+
+/* ------------------------------------------------------------ 인트로 스플래시 (IntroSplash) */
+
+/* 전체 화면. dvh 를 지원하지 않는 브라우저는 vh 로 대체되고, 노치·홈 바 영역은 safe-area 로 비운다. */
+.intro-root {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  color: #f8fafc;
+  background: linear-gradient(to bottom, #020617 0%, #0b152c 50%, #0f172a 100%);
+}
+
+/* 장식 레이어 묶음: 넘치는 부분을 여기서 잘라 문서 너비가 늘어나지 않게 한다 */
+.intro-fx {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 도트 그리드 패턴: 가운데만 보이도록 마스크 */
+.intro-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 75%);
+  mask-image: radial-gradient(ellipse at center, #000 30%, transparent 75%);
+  pointer-events: none;
+}
+
+/* 중앙 오로라 광원 */
+.intro-aurora {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: min(120vw, 640px);
+  height: min(120vw, 640px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.32) 0%, rgba(37, 99, 235, 0.12) 38%, transparent 70%);
+  transform: translate(-50%, -50%);
+  animation: breathe 6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.8;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+/* 시퀀스 1 · 정규분포 곡선과 파형이 좌에서 우로 그려진다 (pathLength=1 기준) */
+.intro-curve {
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 0;
+  filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.85));
+  animation: draw-curve 0.9s ease-out both;
+}
+
+.intro-wave {
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 0;
+  animation: draw-curve 1.2s ease-out 0.2s both;
+}
+
+@keyframes draw-curve {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 시퀀스 2 · 공이 시간차를 두고 호(Arc) 위로 떠오른 뒤 부유한다. --bx/--by/--bd 는 인라인으로 지정한다. */
+.intro-ball-wrap {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  transform: translate(var(--bx), var(--by));
+  animation: ball-rise 0.75s cubic-bezier(0.2, 0.8, 0.2, 1) var(--bd) both;
+}
+
+.intro-ball {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  font-size: 16px;
+  font-weight: 800;
+  box-shadow:
+    inset -4px -6px 10px rgba(0, 0, 0, 0.25),
+    0 10px 24px rgba(0, 0, 0, 0.45);
+  animation: float-ball 3.6s ease-in-out infinite;
+  animation-delay: calc(var(--bd) + 0.75s);
+}
+
+@keyframes ball-rise {
+  from {
+    opacity: 0;
+    transform: translate(0, 60px) scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: translate(var(--bx), var(--by)) scale(1);
+  }
+}
+
+@keyframes float-ball {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+/* 시퀀스 3 · 배지, 부제, 입장 영역이 아래에서 페이드업 한다 */
+.intro-fade-up {
+  animation: fade-up 0.6s ease-out both;
+}
+
+.intro-badge {
+  animation-delay: 0.9s;
+}
+
+.intro-sub {
+  animation-delay: 1.85s;
+}
+
+/* 시퀀스 4 · 입장 영역 */
+.intro-cta {
+  animation-delay: 2.1s;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 타이핑 커서 깜빡임 */
+.intro-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: #93c5fd;
+  animation: blink-cursor 1s steps(1, end) infinite;
+}
+
+@keyframes blink-cursor {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+/* 입장 버튼의 빛 흐름 */
+.intro-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.35) 50%, transparent 65%);
+  background-size: 250% 100%;
+  animation: shimmer-sweep 3.2s ease-in-out 2.6s infinite;
+  pointer-events: none;
+}
+
+@keyframes shimmer-sweep {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* 퇴장: 입장 버튼을 누르면 300ms 동안 흐려지며 확대된 뒤 앱으로 넘어간다 */
+.intro-leaving {
+  animation: intro-exit 0.3s ease-in forwards;
+}
+
+@keyframes intro-exit {
+  to {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+/* 화면을 한 번 누르면 모든 연출을 즉시 최종 상태로 끝낸다 (자식 요소만; 퇴장 전환은 건드리지 않는다). */
+.intro-complete * {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  animation-fill-mode: both !important;
+}
+
+/* 동작 줄이기: 모든 모션을 끄고 최종 화면만 보여 준다. 커서와 빛 흐름도 숨긴다. */
+@media (prefers-reduced-motion: reduce) {
+  .intro-root *,
+  .intro-root *::before,
+  .intro-root *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .intro-cursor,
+  .intro-shimmer {
+    display: none;
+  }
+}

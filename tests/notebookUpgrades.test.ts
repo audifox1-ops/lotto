@@ -13,7 +13,6 @@ import { binomial, estimateFilteredSpace, spaceFiltersFrom } from '../lib/lotto/
 import { calculateLotteryNetPayout } from '../lib/lotto/tax';
 import { buildPickProof, sha256Hex } from '../lib/lotto/proof';
 import { computeWelchTTest, studentTTwoSidedP } from '../lib/lotto/validation';
-import { hasShareParams, shouldShowWelcome, WELCOME_DISMISSED_KEY } from '../lib/lotto/welcome';
 import { TOTAL_COMBINATIONS } from '../lib/lotto/constants';
 import type { Draw } from '../lib/lotto/types';
 
@@ -319,23 +318,6 @@ describe('판매 마감 카운트다운 (KST)', () => {
     expect(c.hours).toBe(8);
     expect(c.minutes).toBe(0);
     expect(c.label).toBe('판매 마감까지 1일 08시간 00분');
-  });
-});
-
-describe('첫 방문 소개 화면 노출 분기', () => {
-  it('첫 방문(저장 없음, 공유 링크 없음)에는 보여 준다', () => {
-    expect(WELCOME_DISMISSED_KEY).toBe('lotto_welcome_dismissed');
-    expect(shouldShowWelcome({ dismissed: false, search: '' })).toBe(true);
-  });
-
-  it('다시 열지 않기를 저장한 재방문은 건너뛴다', () => {
-    expect(shouldShowWelcome({ dismissed: true, search: '' })).toBe(false);
-  });
-
-  it('공유 링크(r 과 g 가 함께 있는 진입)는 소개 화면을 건너뛴다', () => {
-    expect(hasShareParams('?r=1254&m=A&g=4-12-19-27-35-42')).toBe(true);
-    expect(hasShareParams('?r=1254')).toBe(false);
-    expect(shouldShowWelcome({ dismissed: false, search: '?r=1254&m=A&g=4-12-19-27-35-42' })).toBe(false);
   });
 });
 
