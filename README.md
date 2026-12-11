@@ -113,7 +113,7 @@ npm run dev        # http://localhost:3000
 app/                    App Router (layout, page, globals.css)
   api/lotto/sync/      동행복권 동기화 라우트 (서버 측 fetch)
 app/manifest.ts         PWA 매니페스트 (홈 화면 설치)
-components/             화면 컴포넌트 (AppShell, Dashboard, DeepPanels, Recommender, PresetBar, FeedbackLoop, WeeklyResultCard, LedgerCard, MarkingModeModal, Lab, DataManager, QrScannerModal, SharedBanner, QuickStartBanner, UserManual, DataProvider, ui)
+components/             화면 컴포넌트 (AppShell, Dashboard, DeepPanels, Recommender, PresetBar, FeedbackLoop, WeeklyResultCard, LedgerCard, MarkingModeModal, Lab, DataManager, QrScannerModal, SharedBanner, LatestDrawHero, UserManual, DataProvider, ui)
 lib/manual/content.ts   초보자 매뉴얼 문구, 용어 사전 검색, FAQ, 설치 안내, 온보딩 키 (순수 모듈)
 lib/plan.ts             요금제 정책, 베타/라이브 모드, 기능 잠금
 lib/lotto/              도메인 로직

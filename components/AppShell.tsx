@@ -12,7 +12,7 @@ import { Lab } from './Lab';
 import { DataManager } from './DataManager';
 import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
-import { QuickStartBanner } from './QuickStartBanner';
+import { LatestDrawHero } from './LatestDrawHero';
 import { UserManual, type ManualChapterKey } from './UserManual';
 import { IosStorageNotice } from './IosStorageNotice';
 import { FeedbackButton } from './FeedbackButton';
@@ -99,7 +99,6 @@ export function AppShell() {
   const [manualOpen, setManualOpen] = useState(false);
   // 매뉴얼을 열 때마다 key 를 바꿔 다시 마운트하면, 요청한 장(chapter)으로 항상 열린다.
   const [manualSession, setManualSession] = useState<{ id: number; chapter?: ManualChapterKey }>({ id: 0 });
-  const [reopenToken, setReopenToken] = useState(0);
   const [seed, setSeed] = useState<RecommenderSeed | null>(null);
   // 인트로: 마운트 뒤에 결정한다. 결정 전(pending)에는 본문을 그리지 않아 서버 렌더와 어긋나지 않는다.
   const [intro, setIntro] = useState<'pending' | 'show' | 'hide'>('pending');
@@ -141,12 +140,6 @@ export function AppShell() {
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function reopenQuickStart() {
-    setManualOpen(false);
-    setTab('reco');
-    setReopenToken((n) => n + 1);
-  }
-
   return (
     <div className="mx-auto min-w-0 max-w-6xl overflow-x-hidden p-3 pb-40 md:pb-16 sm:p-6">
       <header className="mb-4 rounded-xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-5 text-white shadow-card sm:p-6">
@@ -171,7 +164,7 @@ export function AppShell() {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
             {data.status === 'ready' && (
-              <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/20">
+              <span className="hidden items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/20 sm:inline-flex">
                 누적 데이터 1~{data.latestRound.toLocaleString('ko-KR')}회차
               </span>
             )}
@@ -191,20 +184,14 @@ export function AppShell() {
                 베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
               </span>
             )}
-            {countdownLabel && (
-              <span
-                aria-live="polite"
-                className="inline-flex items-center rounded-full bg-amber-300/20 px-3 py-1 font-semibold text-amber-100 ring-1 ring-inset ring-amber-200/40"
-              >
-                {countdownLabel}
-              </span>
-            )}
             <button
               type="button"
               onClick={() => openManual()}
-              className="inline-flex min-h-[44px] items-center rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
+              aria-label="사용 가이드 열기"
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
             >
-              사용 가이드
+              <span aria-hidden="true">📖</span>
+              가이드
             </button>
             <FeedbackButton />
           </div>
@@ -242,6 +229,7 @@ export function AppShell() {
 
       {intro === 'hide' && data.status === 'ready' && (
         <div className="space-y-4">
+          <LatestDrawHero draws={data.draws} countdownLabel={countdownLabel} onOpenData={() => setTab('data')} />
           <SharedBanner
             onDiagnose={() => {
               setTab('dash');
@@ -264,7 +252,6 @@ export function AppShell() {
               <Button onClick={data.dismissAutoSyncNotice}>닫기</Button>
             </div>
           )}
-          <QuickStartBanner onOpenManual={() => openManual()} reopenToken={reopenToken} />
 
           <nav className="hidden gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card md:flex" role="tablist" aria-label="주요 화면">
             {TABS.map((t) => (
@@ -337,7 +324,6 @@ export function AppShell() {
         open={manualOpen}
         onClose={closeManual}
         onNavigate={navigate}
-        onReopenQuickStart={reopenQuickStart}
         initialChapter={manualSession.chapter}
       />
     </div>

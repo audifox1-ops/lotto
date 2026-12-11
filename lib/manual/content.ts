@@ -1,6 +1,6 @@
 /**
  * 초보자 매뉴얼·온보딩에 쓰는 문구와 검색 헬퍼. React 에 의존하지 않는 순수 모듈이다.
- * 화면 컴포넌트(QuickStartBanner, UserManual, InfoTooltip)가 이 데이터를 보여 준다.
+ * 화면 컴포넌트(UserManual, InfoTooltip)가 이 데이터를 보여 준다.
  */
 
 /** 첫 방문 퀵스타트 카드를 닫았는지 저장하는 localStorage 키 */
