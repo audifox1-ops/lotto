@@ -6,6 +6,17 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* 모든 숫자(회차·번호·금액·확률·점수)는 자릿수가 흔들리지 않도록 고정폭 숫자를 기본으로 쓴다. */
+body {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 키보드 포커스는 항상 보이게 (접근성) */
+:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
 /* 모바일에서 번호 배지가 줄바꿈되지 않도록 */
 .ball-row {
   display: flex;
@@ -15,4 +26,9 @@ html {
 
 input[type='number'] {
   -moz-appearance: textfield;
+}
+
+/* 드로어가 열렸을 때 뒤쪽 화면 스크롤을 막는다 */
+.overflow-locked {
+  overflow: hidden;
 }

@@ -1,32 +1,34 @@
 'use client';
 
-import { useState } from 'react';
-import { Button, Card, ErrorText, BallRow } from './ui';
+import { useCallback, useState } from 'react';
+import { Button, Card, ErrorText, BallRow, TrustBadge } from './ui';
 import { Dashboard } from './Dashboard';
 import { Recommender } from './Recommender';
 import { Lab } from './Lab';
 import { DataManager } from './DataManager';
 import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
+import { QuickStartBanner } from './QuickStartBanner';
+import { UserManual } from './UserManual';
 import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
+import type { ScreenKey } from '@/lib/manual/content';
 
-const TABS = [
+/** 탭 키는 ScreenKey 와 같다 (매뉴얼의 "이 화면으로 이동"과 공유). */
+const TABS: { key: ScreenKey; label: string }[] = [
+  { key: 'reco', label: '추천 받기' },
   { key: 'dash', label: '통계 대시보드' },
-  { key: 'reco', label: '전략적 번호 추천기' },
-  { key: 'lab', label: '알고리즘 검증 Lab' },
-  { key: 'feedback', label: '구매 복기 & 자가학습' },
-  { key: 'data', label: '데이터 관리 & 보관함' },
-] as const;
-
-type TabKey = (typeof TABS)[number]['key'];
+  { key: 'feedback', label: '구매 복기 & 학습' },
+  { key: 'lab', label: '알고리즘 검증' },
+  { key: 'data', label: '데이터 관리' },
+];
 
 function DeltaBanner({ delta, onDismiss }: { delta: DeltaReport; onDismiss: () => void }) {
   const hasNew = delta.addedRounds.length > 0;
   return (
     <Card
-      className="border-blue-300 bg-blue-50"
-      title="📊 신규 회차 반영 요약"
+      className="border-blue-200 bg-blue-50/60"
+      title="신규 회차 반영 요약"
       action={<Button onClick={onDismiss}>확인 · 닫기</Button>}
     >
       <div className="space-y-2 text-sm text-slate-700">
@@ -64,33 +66,76 @@ function DeltaBanner({ delta, onDismiss }: { delta: DeltaReport; onDismiss: () =
   );
 }
 
+/** 헤더 로고: 로또 공 모양의 간단한 마크 */
+function LogoMark() {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10 bg-ball-y text-base font-extrabold text-navy-900 shadow-inner"
+    >
+      6
+    </span>
+  );
+}
+
 export function AppShell() {
   const data = useData();
-  const [tab, setTab] = useState<TabKey>('dash');
+  const [tab, setTab] = useState<ScreenKey>('reco');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [reopenToken, setReopenToken] = useState(0);
+
+  const closeManual = useCallback(() => setManualOpen(false), []);
+
+  function navigate(screen: ScreenKey) {
+    setTab(screen);
+    setManualOpen(false);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function reopenQuickStart() {
+    setManualOpen(false);
+    setTab('reco');
+    setReopenToken((n) => n + 1);
+  }
 
   return (
     <div className="mx-auto max-w-6xl p-3 pb-16 sm:p-6">
-      <header className="mb-4 rounded-2xl bg-gradient-to-r from-blue-900 to-blue-600 p-4 text-white shadow sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-extrabold sm:text-2xl">🎱 로또 6/45 통계 분석 &amp; 번호 추천</h1>
-            <p className="mt-1 text-xs text-blue-100 sm:text-sm">
-              역대 당첨 데이터를 분석하고 조건을 맞춘 번호를 만들어 저장·공유합니다.
-            </p>
+      <header className="mb-4 rounded-xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-5 text-white shadow-card sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <LogoMark />
+            <div className="min-w-0">
+              <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
+                Lotto Quant Lab
+                <span className="ml-2 text-sm font-semibold text-blue-200 sm:text-base">· 로또 데이터 분석 &amp; 자율 추천 시스템</span>
+              </h1>
+              <p className="mt-1 text-xs text-blue-100 sm:text-sm">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
+            </div>
           </div>
-          <div className="text-right text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            {data.status === 'ready' && (
+              <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/20">
+                누적 데이터 1~{data.latestRound.toLocaleString('ko-KR')}회차
+              </span>
+            )}
             {data.storeInfo && (
               <span
-                className={`inline-block rounded-full px-3 py-1 font-semibold ${
-                  data.storeInfo.mode === 'supabase' ? 'bg-emerald-400 text-emerald-950' : 'bg-amber-300 text-amber-950'
+                className={`inline-flex items-center rounded-full px-3 py-1 font-semibold ring-1 ring-inset ${
+                  data.storeInfo.mode === 'supabase'
+                    ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                    : 'bg-amber-50 text-amber-900 ring-amber-200'
                 }`}
               >
                 {data.storeInfo.label}
               </span>
             )}
-            {data.status === 'ready' && (
-              <p className="mt-1 text-blue-100">최신 회차 {data.latestRound.toLocaleString('ko-KR')}회</p>
-            )}
+            <button
+              type="button"
+              onClick={() => setManualOpen(true)}
+              className="inline-flex items-center rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
+            >
+              사용 가이드
+            </button>
           </div>
         </div>
       </header>
@@ -110,8 +155,9 @@ export function AppShell() {
         <div className="space-y-4">
           <SharedBanner />
           {data.delta && <DeltaBanner delta={data.delta} onDismiss={data.dismissDelta} />}
+          <QuickStartBanner onOpenManual={() => setManualOpen(true)} reopenToken={reopenToken} />
 
-          <nav className="flex gap-1 overflow-x-auto rounded-2xl bg-white p-1 shadow-sm" role="tablist">
+          <nav className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card" role="tablist" aria-label="주요 화면">
             {TABS.map((t) => (
               <button
                 key={t.key}
@@ -119,8 +165,8 @@ export function AppShell() {
                 role="tab"
                 aria-selected={tab === t.key}
                 onClick={() => setTab(t.key)}
-                className={`shrink-0 rounded-xl px-3 py-2 text-sm font-semibold transition sm:px-4 ${
-                  tab === t.key ? 'bg-blue-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'
+                className={`shrink-0 rounded-lg px-3 py-2 text-sm font-semibold transition sm:px-4 ${
+                  tab === t.key ? 'bg-navy-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 {t.label}
@@ -136,9 +182,18 @@ export function AppShell() {
         </div>
       )}
 
-      <footer className="mt-10 text-center text-xs text-slate-400">
-        로또 6/45는 매 회차 독립 추첨되는 무작위 시행입니다. 과거 통계가 당첨 확률을 높이지 않으며, 이 도구의 결과는 오락·참고용입니다.
+      <footer className="mt-10 space-y-3 border-t border-slate-200 pt-6 text-center">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <TrustBadge kind="independent">매 회차 독립시행 기준</TrustBadge>
+          <TrustBadge kind="fresh">데이터는 이 기기에 저장</TrustBadge>
+        </div>
+        <p className="text-xs leading-relaxed text-slate-500">
+          로또 6/45는 매 회차 독립 추첨되는 무작위 시행입니다. 과거 통계는 당첨 확률을 높이지 않으며, 이 도구의 목적은 패턴 시각화와 선택 편향 교정입니다.
+          결과는 오락·참고용이며 당첨을 보장하지 않습니다.
+        </p>
       </footer>
+
+      <UserManual open={manualOpen} onClose={closeManual} onNavigate={navigate} onReopenQuickStart={reopenQuickStart} />
     </div>
   );
 }

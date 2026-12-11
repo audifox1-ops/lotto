@@ -43,7 +43,8 @@ import { scoreAntiCrowd } from '@/lib/lotto/deepAnalytics';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
-import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, useToast } from './ui';
+import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, SectionHeader, useToast } from './ui';
+import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
 /** 당첨금 희석 회피 옵션을 켰을 때의 최소 Anti-Crowd 점수 */
@@ -152,7 +153,10 @@ function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profileRound
     <Card title={`이번 회차 시스템 자동 분석 리포트 · ${plan.targetRound}회 대상`}>
       <div className="space-y-4 text-sm">
         <div className="space-y-1">
-          <p className="font-semibold text-slate-700">자동 결정 빈도 가중 비율</p>
+          <p className="flex items-center font-semibold text-slate-700">
+            자동 결정 빈도 가중 비율
+            <InfoTooltip title="빈도 가중 비율 (alpha)" text={termHelp('빈도 가중 비율 (alpha)')} />
+          </p>
           <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
             <div className="bg-blue-600" style={{ width: `${freq}%` }} />
           </div>
@@ -534,6 +538,11 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
 
   return (
     <div className="space-y-4">
+      <SectionHeader
+        title="추천 받기"
+        description="예산을 고르면 자동 분석으로 번호 세트를 만들고, 구매 등록과 저장·공유까지 이어서 할 수 있습니다."
+      />
+
       {plan && <AutoReport plan={plan} profileRounds={profile?.roundsUsed ?? 0} />}
 
       {/* 1. 예산 · 자동 추천 */}
@@ -917,6 +926,7 @@ export function Recommender({ onOpenFeedback }: { onOpenFeedback?: () => void })
                               <Badge tone={ac.grade === '희소 우수' ? 'green' : ac.grade === '보통' ? 'slate' : 'red'}>
                                 {ac.grade} {ac.score}점
                               </Badge>
+                              <InfoTooltip title="희소 점수 (Anti-Crowd)" text={termHelp('희소 점수 (Anti-Crowd)')} />
                               <span className="ml-auto">
                                 {registered ? (
                                   <Badge tone="green">구매 등록됨 ({purchaseTarget}회)</Badge>

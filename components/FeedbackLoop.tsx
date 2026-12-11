@@ -21,7 +21,8 @@ import {
 import type { Draw, FailureTag, FeedbackLog, GameSource, PurchaseTicket, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
 import { QrScannerModal } from './QrScannerModal';
-import { Ball, Badge, BallRow, Button, Card, ErrorText, Stat } from './ui';
+import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, SectionHeader, Stat } from './ui';
+import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-14 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm';
 const GAME_SOURCE_NAME: Record<GameSource, string> = { auto: '자동', manual: '수동', semi_auto: '반자동' };
@@ -731,7 +732,10 @@ function TrendView() {
         <div className="space-y-3">
           <div>
             <label className="flex items-center justify-between text-sm font-semibold text-slate-700">
-              <span>학습 강도</span>
+              <span className="flex items-center">
+                학습 강도
+                <InfoTooltip title="학습 강도" text={termHelp('학습 강도')} />
+              </span>
               <span>{Math.round(strength * 100)}%</span>
             </label>
             <input
@@ -771,6 +775,11 @@ export function FeedbackLoop() {
 
   return (
     <div className="space-y-4">
+      <SectionHeader
+        title="구매 복기 & 학습"
+        description="산 번호를 등록하면 추첨 후 자동으로 채점하고, 낙첨 원인을 분석해 다음 추천에 조금씩 반영합니다."
+      />
+
       <Card title="이 기능이 하는 일">
         <div className="space-y-2 text-sm text-slate-700">
           <p>

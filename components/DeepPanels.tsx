@@ -29,7 +29,8 @@ import {
 import { NUM_MAX, PICK_COUNT } from '@/lib/lotto/constants';
 import type { Draw } from '@/lib/lotto/types';
 import { useData } from './DataProvider';
-import { Badge, BallRow, Card, Stat } from './ui';
+import { Badge, BallRow, Card, InfoTooltip, Stat } from './ui';
+import { termHelp } from '@/lib/manual/content';
 
 export type DeepView = 'structure' | 'randomness' | 'dilution';
 
@@ -302,7 +303,15 @@ function RandomnessView({ draws }: { draws: Draw[] }) {
 
   return (
     <div className="space-y-4">
-      <Card title="카이제곱 적합도 검정 (번호 1~45 출현 빈도)">
+      <Card
+        title={
+          <>
+            카이제곱 적합도 검정 (번호 1~45 출현 빈도)
+            <InfoTooltip title="카이제곱(χ²) 무작위성 검정" text={termHelp('카이제곱(χ²) 무작위성 검정')} />
+            <InfoTooltip title="p-value (p값)" text={termHelp('p-value (p값)')} />
+          </>
+        }
+      >
         <div className="grid gap-3 sm:grid-cols-4">
           <Stat label="χ²" value={fmt(r.chiSquare.statistic, 2)} />
           <Stat label="자유도 (df)" value={String(r.chiSquare.df)} />
@@ -508,7 +517,14 @@ function DilutionView({ draws }: { draws: Draw[] }) {
         </p>
       </Card>
 
-      <Card title="편중 지수 추이 (3등 실제 ÷ 기대)">
+      <Card
+        title={
+          <>
+            편중 지수 추이 (3등 실제 ÷ 기대)
+            <InfoTooltip title="Crowd Index (편중 지수)" text={termHelp('Crowd Index (편중 지수)')} />
+          </>
+        }
+      >
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={series} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
