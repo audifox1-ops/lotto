@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { drawsToCsv, drawsToXlsxBlob, textBlob } from '@/lib/lotto/export';
-import { formatKst, nextDrawAt, syncFailureHint } from '@/lib/lotto/drawTiming';
+import { AWAITING_RESULT_MESSAGE, formatKst, isAwaitingDrawResult, nextDrawAt, syncErrorGuidance } from '@/lib/lotto/drawTiming';
 import { gradePicks } from '@/lib/lotto/grading';
 import { RANK_LABEL } from '@/lib/lotto/constants';
 import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser';
@@ -185,7 +185,7 @@ function PickBoard() {
 
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-slate-500">
-          보관함이 비어 있습니다. “전략적 번호 추천기”에서 결과를 보관함에 저장할 수 있습니다.
+          보관함이 비어 있습니다. “전략적 번호 추천기”에서 결과를 보관함에 저장할 수 있습니다. 보관함은 추천 결과를 모아 두는 곳이고, 구매 내역(구매 복기 & 학습 탭)과는 별도로 저장됩니다.
         </p>
       ) : (
         <>
@@ -433,6 +433,8 @@ function NaverPasteCard() {
 }
 
 const LAST_SYNC_KEY = 'lotto.v2.lastSyncAt';
+/** 성공 여부와 관계없이 마지막으로 눌러 본 시각과 결과 (실패해도 시도 기록이 남도록) */
+const LAST_ATTEMPT_KEY = 'lotto.v2.lastSyncAttempt';
 
 export function DataManager() {
   const { draws, latestRound, report, store, applyDraws, picks } = useData();
@@ -442,6 +444,7 @@ export function DataManager() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncDetail, setSyncDetail] = useState<string | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
+  const [lastAttempt, setLastAttempt] = useState<{ at: Date; outcome: string } | null>(null);
   const [clock, setClock] = useState<Date | null>(null);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -455,6 +458,11 @@ export function DataManager() {
     try {
       const saved = window.localStorage.getItem(LAST_SYNC_KEY);
       if (saved) setLastSyncAt(new Date(saved));
+      const attempt = window.localStorage.getItem(LAST_ATTEMPT_KEY);
+      if (attempt) {
+        const parsed = JSON.parse(attempt) as { at: string; outcome: string };
+        setLastAttempt({ at: new Date(parsed.at), outcome: parsed.outcome });
+      }
     } catch {
       /* 저장소를 쓸 수 없으면 시각 표시만 생략 */
     }
@@ -473,30 +481,57 @@ export function DataManager() {
     }
   }
 
+  function recordAttempt(at: Date, outcome: string) {
+    setLastAttempt({ at, outcome });
+    try {
+      window.localStorage.setItem(LAST_ATTEMPT_KEY, JSON.stringify({ at: at.toISOString(), outcome }));
+    } catch {
+      /* 저장 실패는 무시 */
+    }
+  }
+
   async function onSync() {
     setSyncing(true);
     setSyncError(null);
     setSyncDetail(null);
     setSyncMsg(null);
+    const attemptAt = new Date();
+    let outcome = '확인 실패';
     try {
       const res = await fetchNewDraws(latestRound);
       if (res.draws.length > 0) {
         const r = await applyDraws(res.draws);
         setSyncMsg(`${res.draws.length}개 회차를 가져와 반영했습니다 (신규 ${r.added}, 수정 ${r.updated}).`);
+        outcome = `${res.draws.length}개 회차 반영`;
       } else if (res.stopped === 'end') {
-        setSyncMsg('이미 최신 회차입니다. 새로 추첨된 회차가 없습니다.');
+        if (isAwaitingDrawResult(attemptAt, latestDrawDate)) {
+          setSyncError(AWAITING_RESULT_MESSAGE);
+          outcome = '결과 미게시 (추첨 직후)';
+        } else {
+          setSyncMsg('이미 최신 회차입니다. 새로 추첨된 회차가 없습니다.');
+          outcome = '새 회차 없음';
+        }
       }
       if (res.stopped === 'error') {
-        const hint = syncFailureHint(new Date(), latestDrawDate);
-        setSyncError(hint ?? '동행복권 서버 응답이 실패했습니다. 잠시 후 다시 눌러 주세요.');
-        setSyncDetail(hint ? null : (res.error ?? null));
+        const guide = syncErrorGuidance({
+          errorKind: res.errorKind,
+          httpStatus: res.httpStatus,
+          error: res.error,
+          now: attemptAt,
+          latestDrawDate,
+        });
+        setSyncError(guide.message);
+        setSyncDetail(guide.detail);
+        outcome = res.errorKind === 'server' ? `앱 서버 오류 (HTTP ${res.httpStatus ?? '?'})` : '동행복권 응답 실패';
       } else {
         markSynced();
       }
     } catch (e) {
       setSyncError('동기화 중 문제가 생겼습니다. 네트워크 연결을 확인한 뒤 다시 눌러 주세요.');
       setSyncDetail(errorMessage(e));
+      outcome = '네트워크 오류';
     } finally {
+      recordAttempt(attemptAt, outcome);
       setSyncing(false);
     }
   }
@@ -585,8 +620,11 @@ export function DataManager() {
             {syncing ? '동기화 중…' : '최신 회차 동기화'}
           </Button>
           <p className="text-xs text-slate-500">
-            마지막 확인: {lastSyncAt ? formatKst(lastSyncAt) : '아직 없음'}
+            마지막 확인(성공): {lastSyncAt ? formatKst(lastSyncAt) : '아직 없음'}
             {clock && <> · 다음 추첨: {formatKst(nextDrawAt(clock))}</>}
+          </p>
+          <p className="text-xs text-slate-500">
+            마지막 시도: {lastAttempt ? `${formatKst(lastAttempt.at)} · ${lastAttempt.outcome}` : '아직 없음'}
           </p>
           {syncMsg && <p className="text-sm font-semibold text-emerald-700">{syncMsg}</p>}
           {syncError && <ErrorText>{syncError}</ErrorText>}

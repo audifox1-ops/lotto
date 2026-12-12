@@ -62,6 +62,17 @@ export function ballPalette(n: number): BallPalette {
   return PALETTES.green;
 }
 
+/**
+ * 공 배경 스타일. 공식 색을 단색 배경(backgroundColor)으로 먼저 깔고, 광택과 명암은 그 위 이미지로 덧씌운다.
+ * 이미지 규칙이 적용되지 않는 환경에서도 공이 검게 비거나 번호가 안 보이는 일이 없도록 하기 위해서다.
+ */
+export function ballStyle(p: BallPalette): { backgroundColor: string; backgroundImage: string } {
+  return {
+    backgroundColor: p.base,
+    backgroundImage: `radial-gradient(circle at 32% 28%, #ffffff 0%, rgba(255,255,255,0) 22%), radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 55%, ${p.shade} 100%)`,
+  };
+}
+
 /** 입체 광택: 왼쪽 위 하이라이트 + 원형 명암 */
 export function ballGradient(p: BallPalette): string {
   return `radial-gradient(circle at 32% 28%, #ffffff 0%, rgba(255,255,255,0) 22%), radial-gradient(circle at 50% 50%, ${p.base} 55%, ${p.shade} 100%)`;
