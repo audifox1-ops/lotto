@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { drawsToCsv, drawsToXlsxBlob, textBlob } from '@/lib/lotto/export';
+import { formatKst, nextDrawAt, syncFailureHint } from '@/lib/lotto/drawTiming';
 import { gradePicks } from '@/lib/lotto/grading';
 import { RANK_LABEL } from '@/lib/lotto/constants';
 import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser';
@@ -158,12 +159,20 @@ function PickBoard() {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="채점된 게임 수" value={summary.games.toLocaleString('ko-KR')} hint="대상 회차 추첨 결과가 있는 게임" />
-        <Stat label="총 구매 비용" value={`${summary.cost.toLocaleString('ko-KR')}원`} />
+        <Stat
+          label="채점된 게임 구매 비용"
+          value={`${summary.cost.toLocaleString('ko-KR')}원`}
+          hint="보관함에서 추첨 결과가 나온 게임만 합산합니다"
+        />
         <Stat label="가상 당첨금 합계" value={`${summary.prize.toLocaleString('ko-KR')}원`} />
         <Stat
           label="가상 수익률 (ROI)"
-          value={`${summary.roiPercent.toFixed(1)}%`}
-          hint="(당첨금 − 비용) ÷ 비용. 1인 당첨금 기준 가상 계산"
+          value={summary.games === 0 ? '추첨 대기' : `${summary.roiPercent.toFixed(1)}%`}
+          hint={
+            summary.games === 0
+              ? '추첨 결과가 나오면 계산됩니다'
+              : '(당첨금 − 비용) ÷ 비용. 1인 당첨금 기준 가상 계산 · 보관함 기준'
+          }
         />
       </div>
       <div className="flex flex-wrap gap-2 text-xs">
@@ -423,21 +432,51 @@ function NaverPasteCard() {
   );
 }
 
+const LAST_SYNC_KEY = 'lotto.v2.lastSyncAt';
+
 export function DataManager() {
   const { draws, latestRound, report, store, applyDraws, picks } = useData();
   const [toast, notify] = useToast();
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncDetail, setSyncDetail] = useState<string | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
+  const [clock, setClock] = useState<Date | null>(null);
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  /* 마지막 확인 시각은 브라우저에 남겨 두고, 다음 추첨 시각은 화면이 뜬 뒤 계산한다 (서버와 시각이 어긋나지 않도록) */
+  useEffect(() => {
+    setClock(new Date());
+    try {
+      const saved = window.localStorage.getItem(LAST_SYNC_KEY);
+      if (saved) setLastSyncAt(new Date(saved));
+    } catch {
+      /* 저장소를 쓸 수 없으면 시각 표시만 생략 */
+    }
+  }, []);
+
+  const latestDrawDate = useMemo(() => draws.find((d) => d.round === latestRound)?.date ?? null, [draws, latestRound]);
+
+  function markSynced() {
+    const now = new Date();
+    setLastSyncAt(now);
+    setClock(now);
+    try {
+      window.localStorage.setItem(LAST_SYNC_KEY, now.toISOString());
+    } catch {
+      /* 저장 실패는 무시 */
+    }
+  }
+
   async function onSync() {
     setSyncing(true);
     setSyncError(null);
+    setSyncDetail(null);
     setSyncMsg(null);
     try {
       const res = await fetchNewDraws(latestRound);
@@ -447,9 +486,16 @@ export function DataManager() {
       } else if (res.stopped === 'end') {
         setSyncMsg('이미 최신 회차입니다. 새로 추첨된 회차가 없습니다.');
       }
-      if (res.stopped === 'error') setSyncError(res.error ?? '동기화 중 오류가 발생했습니다.');
+      if (res.stopped === 'error') {
+        const hint = syncFailureHint(new Date(), latestDrawDate);
+        setSyncError(hint ?? '동행복권 서버 응답이 실패했습니다. 잠시 후 다시 눌러 주세요.');
+        setSyncDetail(hint ? null : (res.error ?? null));
+      } else {
+        markSynced();
+      }
     } catch (e) {
-      setSyncError(errorMessage(e));
+      setSyncError('동기화 중 문제가 생겼습니다. 네트워크 연결을 확인한 뒤 다시 눌러 주세요.');
+      setSyncDetail(errorMessage(e));
     } finally {
       setSyncing(false);
     }
@@ -524,7 +570,7 @@ export function DataManager() {
           <Stat
             label="1등 배출 방식 수집"
             value={`${draws.filter((d) => d.autoWinners !== undefined && d.autoWinners !== null).length.toLocaleString('ko-KR')}회차`}
-            hint="로컬 일괄 보강: npm run enrich:wintypes"
+            hint="아직 수집되지 않은 회차는 집계에서 제외됩니다"
           />
           <Stat label="기본 데이터 원본 행" value={report ? report.sourceRows.toLocaleString('ko-KR') : '-'} hint={report?.source} />
         </div>
@@ -538,8 +584,13 @@ export function DataManager() {
           <Button variant="primary" onClick={onSync} disabled={syncing}>
             {syncing ? '동기화 중…' : '최신 회차 동기화'}
           </Button>
+          <p className="text-xs text-slate-500">
+            마지막 확인: {lastSyncAt ? formatKst(lastSyncAt) : '아직 없음'}
+            {clock && <> · 다음 추첨: {formatKst(nextDrawAt(clock))}</>}
+          </p>
           {syncMsg && <p className="text-sm font-semibold text-emerald-700">{syncMsg}</p>}
           {syncError && <ErrorText>{syncError}</ErrorText>}
+          {syncError && syncDetail && <p className="break-words text-xs text-slate-400">상세: {syncDetail}</p>}
         </div>
       </Card>
 

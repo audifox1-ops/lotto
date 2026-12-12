@@ -295,7 +295,7 @@ export function AppShell() {
       {intro === 'hide' && data.status === 'ready' && (
         <nav
           aria-label="하단 주요 메뉴"
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden"
         >
           <div className="mx-auto grid max-w-md grid-cols-5">
             {TABS.map((t) => {

@@ -119,6 +119,20 @@ interface UndoState {
   message: string;
 }
 
+/** 탭을 옮기거나 가이드를 열었다 와도 방금 받은 조합이 남도록 세션에 저장하는 스냅샷 */
+const SESSION_RESULT_KEY = 'lotto.v2.recommendation.session';
+
+interface RecommendationSnapshot {
+  round: number;
+  slotSlips: Slip<ShownGame>[];
+  generatedAt: string | null;
+  resultEngine: 'auto' | 'manual';
+  resultMode: Mode;
+  resultAdaptive: boolean;
+  extractionNo: number;
+  generationNonce: number;
+}
+
 /** 용지(1장 = 5게임) 단위로 묶인 결과의 인덱스 목록 */
 function groupBySlip(games: ShownGame[]): { slipIndex: number; indices: number[] }[] {
   const map = new Map<number, number[]>();
@@ -592,6 +606,63 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
       if (omrPreview) URL.revokeObjectURL(omrPreview.url);
     };
   }, [omrPreview]);
+
+  /* 방금 받은 조합을 세션에서 되살린다. 같은 대상 회차의 스냅샷일 때만 적용하고, 다른 회차면 기다린다. */
+  const [resultHydrated, setResultHydrated] = useState(false);
+  useEffect(() => {
+    let snap: RecommendationSnapshot | null = null;
+    try {
+      const raw = window.sessionStorage.getItem(SESSION_RESULT_KEY);
+      if (raw) snap = JSON.parse(raw) as RecommendationSnapshot;
+    } catch {
+      snap = null;
+    }
+    if (snap && snap.round !== target) return;
+    if (snap) {
+      setSlotSlips(snap.slotSlips);
+      setGeneratedAt(snap.generatedAt ? new Date(snap.generatedAt) : null);
+      setResultEngine(snap.resultEngine);
+      setResultMode(snap.resultMode);
+      setResultAdaptive(snap.resultAdaptive);
+      setExtractionNo(snap.extractionNo);
+      setGenerationNonce(snap.generationNonce);
+    }
+    setResultHydrated(true);
+  }, [target]);
+
+  /* 결과가 바뀔 때마다 스냅샷을 갱신하고, 결과를 비우면 스냅샷도 지운다. 복원 전에는 쓰지 않는다. */
+  useEffect(() => {
+    if (!resultHydrated) return;
+    try {
+      if (slotSlips) {
+        const snap: RecommendationSnapshot = {
+          round: target,
+          slotSlips,
+          generatedAt: generatedAt ? generatedAt.toISOString() : null,
+          resultEngine,
+          resultMode,
+          resultAdaptive,
+          extractionNo,
+          generationNonce,
+        };
+        window.sessionStorage.setItem(SESSION_RESULT_KEY, JSON.stringify(snap));
+      } else {
+        window.sessionStorage.removeItem(SESSION_RESULT_KEY);
+      }
+    } catch {
+      /* 저장 공간이 막혀 있으면 세션 유지만 포기한다 */
+    }
+  }, [
+    resultHydrated,
+    target,
+    slotSlips,
+    generatedAt,
+    resultEngine,
+    resultMode,
+    resultAdaptive,
+    extractionNo,
+    generationNonce,
+  ]);
 
   const exportRows: ExportGameRow[] = results
     ? results.map((r, i) => ({ index: i + 1, mode: r.mode, numbers: r.numbers, relaxLevel: r.relaxLevel, warnings: r.warnings }))
@@ -1088,8 +1159,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         </div>
       </details>
 
+      {results && <div className="h-28 md:hidden" aria-hidden="true" />}
       {results && (
-        <div className="fixed inset-x-0 bottom-[calc(56px_+_env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white/95 p-2 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
+        <div className="fixed inset-x-0 bottom-[calc(56px_+_env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden">
           <div className="mx-auto flex max-w-md gap-2">
             <Button
               variant="primary"

@@ -536,8 +536,7 @@ function DilutionView({ draws }: { draws: Draw[] }) {
       <Card title="자동·수동 1등 배출 교차 분석">
         {!crowd.manual.available ? (
           <p className="text-sm text-slate-700">
-            아직 1등 배출 방식(자동·수동·반자동) 데이터가 없습니다. 로컬에서{' '}
-            <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">npm run enrich:wintypes</code> 를 실행하면 동행복권 상세 페이지에서 모아 채웁니다.
+            아직 1등 배출 방식(자동·수동·반자동) 데이터가 수집되지 않았습니다. 수집된 회차가 쌓이면 이 그래프에 자동으로 표시됩니다.
           </p>
         ) : (
           <>

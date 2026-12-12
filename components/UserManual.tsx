@@ -79,7 +79,7 @@ export function UserManual({ open, onClose, onNavigate, initialChapter }: UserMa
           <Button onClick={onClose}>닫기 ✕</Button>
         </header>
 
-        <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 p-2" aria-label="매뉴얼 장 선택">
+        <nav className="flex flex-wrap gap-1 border-b border-slate-200 p-2" aria-label="매뉴얼 장 선택">
           {CHAPTERS.map((c) => (
             <button
               key={c.key}

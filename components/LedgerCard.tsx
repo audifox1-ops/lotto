@@ -82,10 +82,26 @@ export function LedgerCard() {
               <Stat label="누적 당첨금" value={won(ledger.totalWon)} hint={`추첨 완료 ${ledger.gradedTicketCount}건 기준`} />
               <Stat
                 label="순손익"
-                value={<span className={ledger.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'}>{signedWon(ledger.netProfit)}</span>}
-                hint="당첨금 − 구매액"
+                value={
+                  ledger.gradedTicketCount === 0 ? (
+                    <span className="text-slate-600">추첨 대기</span>
+                  ) : (
+                    <span className={ledger.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'}>{signedWon(ledger.netProfit)}</span>
+                  )
+                }
+                hint={
+                  ledger.gradedTicketCount === 0
+                    ? '추첨 결과가 나오면 계산됩니다'
+                    : ledger.pendingSpent > 0
+                      ? '당첨금 − 구매액 (추첨 대기 구매 포함)'
+                      : '당첨금 − 구매액'
+                }
               />
-              <Stat label="회수율 (ROI, %)" value={`${ledger.roiPercent.toFixed(1)}%`} hint="(당첨금 − 구매액) ÷ 구매액" />
+              <Stat
+                label="회수율 (ROI, %)"
+                value={ledger.gradedTicketCount === 0 ? '추첨 대기' : `${ledger.roiPercent.toFixed(1)}%`}
+                hint="(당첨금 − 구매액) ÷ 구매액"
+              />
             </div>
             <p className="text-xs text-slate-600">
               당첨 현황 · 1등 {ledger.wins[1]} · 2등 {ledger.wins[2]} · 3등 {ledger.wins[3]} · 4등 {ledger.wins[4]} · 5등 {ledger.wins[5]}
