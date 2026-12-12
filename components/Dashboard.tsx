@@ -178,7 +178,7 @@ function BasicDashboard() {
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={freqData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} />
+              <XAxis dataKey="name" tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={6} />
               <YAxis tick={{ fontSize: 10 }} width={32} />
               <Tooltip />
               <Bar dataKey="count" name="출현 횟수">

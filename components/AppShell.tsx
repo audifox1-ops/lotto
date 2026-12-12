@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { IntroSplash } from './IntroSplash';
-import { getSalesCountdownKst } from '@/lib/lotto/countdown';
+import { getSalesCountdownKst, type SalesCountdown } from '@/lib/lotto/countdown';
 import { shouldShowIntro } from '@/lib/lotto/intro';
 import { Button, Card, ErrorText, BallRow, TrustBadge } from './ui';
 import { Dashboard } from './Dashboard';
@@ -102,7 +102,7 @@ export function AppShell() {
   const [seed, setSeed] = useState<RecommenderSeed | null>(null);
   // 인트로: 기본은 숨김이다. 본 화면을 바로 보여 주고, 로고나 [인트로 다시 보기]를 눌렀을 때만 재생한다.
   const [intro, setIntro] = useState<'show' | 'hide'>('hide');
-  const [countdownLabel, setCountdownLabel] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState<SalesCountdown | null>(null);
   const plan = getActivePlanStatus();
 
   // 자동 노출 정책(INTRO_AUTO_SHOW_ON_FIRST_VISIT)이 켜진 경우에만 처음 접속 때 인트로를 띄운다. 마운트 뒤에 결정한다.
@@ -111,7 +111,7 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    const tick = () => setCountdownLabel(getSalesCountdownKst(new Date()).label);
+    const tick = () => setCountdown(getSalesCountdownKst(new Date()));
     tick();
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
@@ -231,7 +231,7 @@ export function AppShell() {
 
       {intro === 'hide' && data.status === 'ready' && (
         <div className="space-y-4">
-          <LatestDrawHero draws={data.draws} countdownLabel={countdownLabel} winTypeChecking={data.isEnrichingLatestWinType} />
+          <LatestDrawHero draws={data.draws} countdown={countdown} winTypeChecking={data.isEnrichingLatestWinType} />
           <SharedBanner
             onDiagnose={() => {
               setTab('dash');

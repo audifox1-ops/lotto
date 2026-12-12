@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Cell } from 'recharts';
+import { sharesTo100 } from '@/lib/lotto/percent';
 import { COST_PER_GAME, MODE_LABEL, RANK_LABEL, SLOT_LABELS } from '@/lib/lotto/constants';
 import { gradeNumbers, prizeFor } from '@/lib/lotto/grading';
 import {
@@ -170,7 +171,9 @@ function PurchaseForm() {
   }
 
   const gameCount = rows.length;
-  const disabled = busy || !store;
+  /* 번호가 하나도 없으면 저장할 게 없으므로 버튼을 막는다 */
+  const hasAnyNumber = rows.some((row) => row.some((v) => v.trim() !== ''));
+  const disabled = busy || !store || !hasAnyNumber;
 
   return (
     <div className="space-y-4">
@@ -707,9 +710,9 @@ function TrendView() {
             <div>
               <p className="mb-1 font-semibold">모드 신뢰 가중치 (합 100%, 각 최소 15%)</p>
               <div className="flex flex-wrap gap-2">
-                {(['A', 'B', 'C'] as const).map((m) => (
+                {(['A', 'B', 'C'] as const).map((m, i) => (
                   <Badge key={m} tone="blue">
-                    {MODE_LABEL[m]} {Math.round(profile.modeWeights[m] * 100)}%
+                    {MODE_LABEL[m]} {sharesTo100(['A', 'B', 'C'].map((k) => profile.modeWeights[k as 'A' | 'B' | 'C']))[i]}%
                   </Badge>
                 ))}
               </div>

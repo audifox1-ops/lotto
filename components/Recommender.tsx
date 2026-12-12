@@ -44,7 +44,7 @@ import { scoreAntiCrowd } from '@/lib/lotto/deepAnalytics';
 import { buildPickProof, type PickProof } from '@/lib/lotto/proof';
 import { buildExtractionExplanation, explainGame } from '@/lib/lotto/extractionExplain';
 import { estimateFilteredSpace, spaceFiltersFrom } from '@/lib/lotto/spaceEstimator';
-import { getSalesCountdownKst } from '@/lib/lotto/countdown';
+import { generatedBeforeTargetDraw } from '@/lib/lotto/drawTiming';
 import { ExtractionExplainModal } from './ExtractionExplainModal';
 import { SavedPicksModal } from './SavedPicksModal';
 import { SpaceExplorerBar } from './SpaceExplorerBar';
@@ -250,7 +250,7 @@ function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profileRound
           {plan.feedbackApplied.applied ? (
             <Badge tone="green">누적 복기 {plan.feedbackApplied.rounds}회 반영 · 강도 {Math.round(plan.feedbackApplied.strength * 100)}%</Badge>
           ) : (
-            <Badge tone="slate">복기 기록 없음 · 분석 결과만 사용</Badge>
+            <Badge tone="slate">채점된 복기 기록 없음 · 분석 결과만 사용</Badge>
           )}
         </div>
 
@@ -411,7 +411,12 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         : null,
     [results, generatedAt, target],
   );
-  const generatedBeforeDraw = useMemo(() => (generatedAt ? getSalesCountdownKst(generatedAt).status === 'open' : false), [generatedAt]);
+  /* 생성 시각이 목표 회차(최신 회차 + 1) 추첨 전인지. 추첨 시각 기준이라 20:00~20:35 사이 생성도 '추첨 전'이다. */
+  const latestDrawDate = draws.length ? draws[draws.length - 1].date : null;
+  const generatedBeforeDraw = useMemo(
+    () => (generatedAt ? generatedBeforeTargetDraw(generatedAt, latestDrawDate) : false),
+    [generatedAt, latestDrawDate],
+  );
   const avgRarity = useMemo(
     () => (results && results.length ? results.reduce((sum, g) => sum + scoreAntiCrowd(g.numbers, latestNumbers).score, 0) / results.length : null),
     [results, latestNumbers],
@@ -1250,7 +1255,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                   disabled={!markingAllowed}
                   title={markingAllowed ? '복권방에서 화면을 보며 용지에 마킹합니다' : 'Pro 요금제에서 사용할 수 있습니다'}
                 >
-                  복권방 마킹 모드
+                  현장 마킹 모드
                 </Button>
                 <ProTag unlocked={markingAllowed} />
               </span>
@@ -1367,7 +1372,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             {purchaseNotice && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className={purchaseNotice.tone === 'ok' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{purchaseNotice.text}</span>
-                {purchaseNotice.tone === 'ok' && onOpenFeedback && <Button onClick={onOpenFeedback}>구매 복기 탭으로 이동</Button>}
+                {purchaseNotice.tone === 'ok' && onOpenFeedback && <Button onClick={onOpenFeedback}>구매 복기 & 학습 탭으로 이동</Button>}
               </div>
             )}
           </div>
@@ -1497,7 +1502,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                                 </Button>
                                 <Button onClick={() => deleteSlot(slip.slipIndex, cell.slot)}>삭제</Button>
                                 {registered ? (
-                                  <Badge tone="green">구매 등록됨 ({purchaseTarget}회)</Badge>
+                                  <Badge tone="amber">이미 구매 기록에 있는 조합 ({purchaseTarget}회)</Badge>
                                 ) : (
                                   <Button onClick={() => registerIndices([i])} disabled={purchaseBusy}>
                                     구매 등록
