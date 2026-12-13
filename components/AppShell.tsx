@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { IntroSplash } from './IntroSplash';
 import { getSalesCountdownKst, type SalesCountdown } from '@/lib/lotto/countdown';
@@ -13,6 +14,7 @@ import { Lab } from './Lab';
 import { DataManager } from './DataManager';
 import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
+import { AutoGradeBanner } from './AutoGradeBanner';
 import { LatestDrawHero } from './LatestDrawHero';
 import { UserManual, type ManualChapterKey } from './UserManual';
 import { IosStorageNotice } from './IosStorageNotice';
@@ -21,11 +23,18 @@ import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
 import type { ScreenKey } from '@/lib/manual/content';
 
+/** 지도(Leaflet)는 window 를 쓰므로 이 화면을 열 때만 브라우저에서 불러온다. */
+const StoreMap = dynamic(() => import('./StoreMap').then((m) => m.StoreMap), {
+  ssr: false,
+  loading: () => <p className="py-10 text-center text-sm text-slate-500">명당 지도를 불러오는 중입니다…</p>,
+});
+
 /** 탭 키는 ScreenKey 와 같다 (매뉴얼의 "이 화면으로 이동"과 공유). */
 const TABS: { key: ScreenKey; label: string }[] = [
   { key: 'reco', label: '추천 받기' },
   { key: 'dash', label: '통계 대시보드' },
   { key: 'feedback', label: '구매 복기 & 학습' },
+  { key: 'stores', label: '명당 지도' },
   { key: 'lab', label: '알고리즘 검증' },
   { key: 'data', label: '데이터 관리' },
 ];
@@ -78,6 +87,7 @@ const MOBILE_TAB: Record<ScreenKey, { icon: string; short: string }> = {
   reco: { icon: '🎱', short: '추천' },
   dash: { icon: '📊', short: '통계' },
   feedback: { icon: '🧾', short: '복기' },
+  stores: { icon: '🗺️', short: '명당' },
   lab: { icon: '🔬', short: '검증' },
   data: { icon: '🗂️', short: '데이터' },
 };
@@ -233,6 +243,7 @@ export function AppShell() {
       {intro === 'hide' && data.status === 'ready' && (
         <div className="space-y-4">
           <LatestDrawHero draws={data.draws} countdown={countdown} winTypeChecking={data.isEnrichingLatestWinType} />
+          <AutoGradeBanner onOpenFeedback={() => navigate('feedback')} />
           <SharedBanner
             onDiagnose={() => {
               setTab('dash');
@@ -275,6 +286,7 @@ export function AppShell() {
 
           {tab === 'dash' && <Dashboard />}
           {tab === 'reco' && <Recommender onOpenFeedback={() => setTab('feedback')} seed={seed} />}
+          {tab === 'stores' && <StoreMap />}
           {tab === 'lab' && <Lab />}
           {tab === 'feedback' && <FeedbackLoop />}
           {tab === 'data' && <DataManager />}
@@ -309,7 +321,7 @@ export function AppShell() {
           aria-label="하단 주요 메뉴"
           className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden"
         >
-          <div className="mx-auto grid max-w-md grid-cols-5">
+          <div className="mx-auto grid max-w-md grid-cols-6">
             {TABS.map((t) => {
               const active = tab === t.key;
               return (
@@ -318,14 +330,14 @@ export function AppShell() {
                   type="button"
                   onClick={() => navigate(t.key)}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition ${
+                  className={`flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-[11px] font-semibold leading-none transition ${
                     active ? 'text-blue-700' : 'text-slate-500'
                   }`}
                 >
                   <span aria-hidden="true" className="text-lg leading-none">
                     {MOBILE_TAB[t.key].icon}
                   </span>
-                  {MOBILE_TAB[t.key].short}
+                  <span className="whitespace-nowrap">{MOBILE_TAB[t.key].short}</span>
                 </button>
               );
             })}
