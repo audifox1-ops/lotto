@@ -66,7 +66,7 @@ export function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profi
             ))}
           </ul>
         </details>
-        <p className="whitespace-normal break-keep text-[11px] leading-relaxed text-slate-500">{plan.disclaimer}</p>
+        <p className="whitespace-normal break-keep text-xs leading-relaxed text-slate-600">{plan.disclaimer}</p>
       </div>
     </Card>
   );

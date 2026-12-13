@@ -69,7 +69,7 @@ export function InfoTooltip({ title, text, className = '' }: { title?: string; t
         aria-label={`${title ?? '용어'} 설명 보기`}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-400 text-[10px] font-bold leading-none text-slate-500 transition hover:border-blue-600 hover:text-blue-700"
+        className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-slate-400 text-[11px] font-bold leading-none text-slate-600 transition hover:border-blue-600 hover:text-blue-700"
       >
         ?
       </button>

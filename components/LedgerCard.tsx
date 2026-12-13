@@ -235,7 +235,7 @@ export function LedgerCard() {
               )}
             </details>
 
-            <p className="text-[11px] leading-relaxed text-slate-500">
+            <p className="text-xs leading-relaxed text-slate-600">
               순손익은 추첨 대기 중인 구매액도 포함해 계산합니다. 집계는 한국 시간 기준이며, 당첨금은 구매한 달에 함께 집계합니다.
             </p>
           </>
