@@ -1,11 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { gameMetrics } from '@/lib/lotto/analytics';
 import {
-  BUDGET_MAX_KRW,
   BUDGET_MIN_KRW,
-  BUDGET_STEP_KRW,
   COST_PER_GAME,
   DEFAULT_MAX_ITER,
   MAX_EXCLUDED,
@@ -19,10 +17,8 @@ import {
   budgetLayout,
   extractionSeed,
   generateAutoPilotRecommendations,
-  STRATEGY_LABEL,
   validateBudget,
   type AutoPilotPlan,
-  type Strategy,
 } from '@/lib/lotto/autopilot';
 import {
   DEFAULT_PARAMS,
@@ -81,12 +77,12 @@ import {
 import { shareTextOrCopy } from '@/lib/lotto/share';
 import { formatKstStamp } from '@/lib/lotto/slipShare';
 import { termHelp } from '@/lib/manual/content';
+import { AutoReport } from './recommender/AutoReport';
+import { BudgetPicker } from './recommender/BudgetPicker';
+import { INPUT, RangeField, ScalarField, Section } from './recommender/FormFields';
 
-const INPUT = 'w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm';
 /** 당첨금 희석 회피 옵션을 켰을 때의 최소 Anti-Crowd 점수 */
 const ANTI_CROWD_MIN = 70;
-const STRATEGY_BAR: Record<Strategy, string> = { A: 'bg-blue-500', B: 'bg-emerald-500', C: 'bg-amber-500' };
-const BUDGET_OPTIONS = Array.from({ length: (BUDGET_MAX_KRW - BUDGET_MIN_KRW) / BUDGET_STEP_KRW + 1 }, (_, i) => BUDGET_MIN_KRW + i * BUDGET_STEP_KRW);
 
 export function parseNumberList(text: string): number[] {
   return text
@@ -142,180 +138,6 @@ function groupBySlip(games: ShownGame[]): { slipIndex: number; indices: number[]
 
 function slipsAsNumbers(games: ShownGame[]): SlipGroups {
   return groupBySlip(games).map((s) => s.indices.map((i) => games[i].numbers));
-}
-
-function RangeField({
-  label,
-  value,
-  fallback,
-  onChange,
-}: {
-  label: string;
-  value: [number, number] | null;
-  fallback: [number, number];
-  onChange: (v: [number, number] | null) => void;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 p-3">
-      <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-        <input type="checkbox" checked={value !== null} onChange={(e) => onChange(e.target.checked ? fallback : null)} />
-        {label}
-      </label>
-      {value && (
-        <div className="mt-2 flex items-center gap-2 text-sm">
-          <input type="number" inputMode="numeric" className={INPUT} value={value[0]} onChange={(e) => onChange([Number(e.target.value), value[1]])} />
-          <span>~</span>
-          <input type="number" className={INPUT} value={value[1]} onChange={(e) => onChange([value[0], Number(e.target.value)])} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ScalarField({
-  label,
-  value,
-  fallback,
-  min,
-  max,
-  onChange,
-}: {
-  label: string;
-  value: number | null;
-  fallback: number;
-  min?: number;
-  max?: number;
-  onChange: (v: number | null) => void;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 p-3">
-      <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-        <input type="checkbox" checked={value !== null} onChange={(e) => onChange(e.target.checked ? fallback : null)} />
-        {label}
-      </label>
-      {value !== null && (
-        <input type="number" inputMode="numeric" className={`${INPUT} mt-2`} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-      )}
-    </div>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <fieldset className="space-y-2">
-      <legend className="mb-1 text-sm font-bold text-slate-800">{title}</legend>
-      {children}
-    </fieldset>
-  );
-}
-
-/** 시스템이 자동 결정한 분석 결과 요약 */
-function AutoReport({ plan, profileRounds }: { plan: AutoPilotPlan; profileRounds: number }) {
-  const freq = Math.round(plan.optimalFreqWeight * 100);
-  const strategies = (['A', 'B', 'C'] as Strategy[]).map((s) => ({ key: s, pct: Math.round(plan.strategyWeights[s] * 100) }));
-  return (
-    <Card title={`이번 회차 시스템 자동 분석 리포트 · ${plan.targetRound}회 대상`}>
-      <div className="space-y-4 text-sm">
-        <div className="space-y-1">
-          <p className="flex items-center font-semibold text-slate-700">
-            자동 결정 빈도 가중 비율
-            <InfoTooltip title="빈도 가중 비율 (alpha)" text={termHelp('빈도 가중 비율 (alpha)')} />
-          </p>
-          <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
-            <div className="bg-blue-600" style={{ width: `${freq}%` }} />
-          </div>
-          <p className="text-xs text-slate-600">
-            빈도 {freq}% / 미출현 {100 - freq}%
-          </p>
-        </div>
-
-        <div className="space-y-1">
-          <p className="font-semibold text-slate-700">전략 배분 (합 100%, 각 최소 15%)</p>
-          <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
-            {strategies.map((s) => (
-              <div key={s.key} className={STRATEGY_BAR[s.key]} style={{ width: `${s.pct}%` }} title={`${STRATEGY_LABEL[s.key]} ${s.pct}%`} />
-            ))}
-          </div>
-          <p className="text-xs text-slate-600">
-            {strategies.map((s) => `${STRATEGY_LABEL[s.key]} ${s.pct}%`).join(' · ')}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {plan.regimeSummary.tags.map((t) => (
-            <Badge key={t} tone="blue">
-              {t}
-            </Badge>
-          ))}
-          {plan.feedbackApplied.applied ? (
-            <Badge tone="green">누적 복기 {plan.feedbackApplied.rounds}회 반영 · 강도 {Math.round(plan.feedbackApplied.strength * 100)}%</Badge>
-          ) : (
-            <Badge tone="slate">채점된 복기 기록 없음 · 분석 결과만 사용</Badge>
-          )}
-        </div>
-
-        <ul className="space-y-1 text-xs text-slate-700">
-          {plan.decisionReasons.slice(0, 3).map((line, i) => (
-            <li key={i}>• {line}</li>
-          ))}
-        </ul>
-        <details className="text-xs text-slate-600">
-          <summary className="cursor-pointer">국면 지표 자세히 보기 ({profileRounds > 0 ? `복기 ${profileRounds}회 반영` : '복기 없음'})</summary>
-          <ul className="mt-2 space-y-1">
-            {plan.regimeSummary.metrics.map((m) => (
-              <li key={m.label}>
-                {m.label}: {m.value}
-              </li>
-            ))}
-          </ul>
-        </details>
-        <p className="whitespace-normal break-keep text-[11px] leading-relaxed text-slate-500">{plan.disclaimer}</p>
-      </div>
-    </Card>
-  );
-}
-
-function BudgetPicker({
-  value,
-  onChange,
-  maxKrw,
-  multiSlipOpen,
-}: {
-  value: number;
-  onChange: (v: number) => void;
-  /** 현재 요금제에서 허용하는 최대 금액 */
-  maxKrw: number;
-  /** 다중 용지(5,000원 초과) 기능이 열려 있는지 */
-  multiSlipOpen: boolean;
-}) {
-  const layout = budgetLayout(value);
-  return (
-    <div className="space-y-2">
-      <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-800">
-        예산 선택 (5,000원 단위)
-        {maxKrw > BUDGET_MIN_KRW && <ProTag unlocked={multiSlipOpen} />}
-      </p>
-      <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
-        {BUDGET_OPTIONS.map((b) => (
-          <button
-            key={b}
-            type="button"
-            disabled={b > maxKrw}
-            title={b > maxKrw ? '현재 요금제에서 사용할 수 없는 예산입니다 (Pro 전용)' : undefined}
-            onClick={() => onChange(b)}
-            className={`rounded-lg border px-1 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              value === b ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'
-            }`}
-          >
-            {(b / 1000).toLocaleString('ko-KR')}천
-          </button>
-        ))}
-      </div>
-      <p className="text-sm text-slate-700">
-        총 <strong>{layout.totalGames}게임</strong> · 영수증 <strong>{layout.slips}장</strong> (5게임/장, A~E)
-      </p>
-    </div>
-  );
 }
 
 /** 공유 링크에서 넘어온 조합. token 이 바뀔 때마다 한 번 반영한다. */
