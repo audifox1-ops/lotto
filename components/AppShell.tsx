@@ -198,17 +198,20 @@ export function AppShell() {
                 베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => openManual()}
-              aria-label="사용 가이드 열기"
-              className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
-            >
-              <span aria-hidden="true" className="hidden sm:inline">📖</span>
-              가이드
-            </button>
-            <FontScaleToggle />
-            <FeedbackButton />
+            {/* 화면 조작 버튼 3개는 한 덩어리로 묶는다. 줄이 모자라면 일부만 떨어지지 않고 함께 다음 줄로 내려간다. */}
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => openManual()}
+                aria-label="사용 가이드 열기"
+                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
+              >
+                <span aria-hidden="true" className="hidden sm:inline">📖</span>
+                가이드
+              </button>
+              <FontScaleToggle />
+              <FeedbackButton />
+            </div>
           </div>
         </div>
       </header>

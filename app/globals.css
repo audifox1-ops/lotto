@@ -21,6 +21,10 @@ html.font-large {
 /* 모든 숫자(회차·번호·금액·확률·점수)는 자릿수가 흔들리지 않도록 고정폭 숫자를 기본으로 쓴다. */
 body {
   font-variant-numeric: tabular-nums;
+  /* 한글은 단어 중간에서 줄바꿈되면 읽기 어렵다(“합니 다” 처럼). 단어 단위로만 끊고,
+     아주 긴 주소·숫자처럼 어절이 화면보다 길 때만 break-word 로 예외를 둔다. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 /* 키보드 포커스는 항상 보이게 (접근성) */
