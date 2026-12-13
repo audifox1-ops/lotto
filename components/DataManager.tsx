@@ -7,12 +7,13 @@ import { gradePicks } from '@/lib/lotto/grading';
 import { RANK_LABEL } from '@/lib/lotto/constants';
 import { makeDraw, parseLottoFile, validateManualDraw } from '@/lib/lotto/parser';
 import { naverResultToDraw, parseNaverLottoText } from '@/lib/lotto/naverPasteParser';
-import { buildBackupJson, parseBackupJson } from '@/lib/backup';
+import { buildBackupJson, parseBackupJson, type BackupData } from '@/lib/backup';
 import { loadPresets } from '@/lib/lotto/presets';
 import { readMonthlyBudget } from '@/lib/lotto/ledger';
 import { fetchNewDraws } from '@/lib/sync';
 import type { Draw } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Badge, BallRow, Button, Card, ErrorText, SectionHeader, Stat, downloadBlob, useToast } from './ui';
 
 const INPUT = 'rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
@@ -143,15 +144,21 @@ function PickBoard() {
   const { picks, drawsByRound, store, refreshPicks } = useData();
   const { rows, summary } = useMemo(() => gradePicks(picks, drawsByRound), [picks, drawsByRound]);
   const [error, setError] = useState<string | null>(null);
+  /** 삭제 확인을 기다리는 보관 항목 id */
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  async function onDelete(id: string) {
-    if (!store) return;
-    if (!window.confirm('이 보관 항목을 삭제할까요? 삭제하면 되돌릴 수 없습니다.')) return;
+  async function onDelete() {
+    if (!store || deleteId === null) return;
+    setDeleting(true);
     try {
-      await store.deletePick(id);
+      await store.deletePick(deleteId);
       await refreshPicks();
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
+      setDeleting(false);
+      setDeleteId(null);
     }
   }
 
@@ -224,7 +231,7 @@ function PickBoard() {
                   <td className="py-2 pr-3">{r.status === 'graded' ? `${r.prize.toLocaleString('ko-KR')}원` : '-'}</td>
                   <td className="py-2 pr-3 text-xs text-slate-500">{new Date(r.pick.createdAt).toLocaleDateString('ko-KR')}</td>
                   <td className="py-2 pr-3">
-                    <Button variant="danger" onClick={() => onDelete(r.pick.id)}>
+                    <Button variant="danger" onClick={() => setDeleteId(r.pick.id)}>
                       삭제
                     </Button>
                   </td>
@@ -236,6 +243,16 @@ function PickBoard() {
         </>
       )}
       {error && <ErrorText>{error}</ErrorText>}
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        title="보관 항목을 삭제할까요?"
+        description="삭제하면 되돌릴 수 없습니다. 채점 대시보드의 합계에서도 빠집니다."
+        confirmLabel={deleting ? '삭제 중…' : '삭제'}
+        busy={deleting}
+        onConfirm={onDelete}
+        onCancel={() => setDeleteId(null)}
+      />
     </div>
   );
 }
@@ -246,6 +263,8 @@ function BackupCard() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** 파일을 고르면 바로 반영하지 않고, 내용을 보여 주며 확인을 받은 뒤 병합한다. */
+  const [pending, setPending] = useState<{ data: BackupData; summary: string } | null>(null);
 
   function onDownload() {
     if (!learningSettings) return;
@@ -275,7 +294,6 @@ function BackupCard() {
   async function onRestore(file: File) {
     setMsg(null);
     setError(null);
-    setBusy(true);
     try {
       const parsed = parseBackupJson(await file.text());
       if (!parsed.ok) {
@@ -286,13 +304,17 @@ function BackupCard() {
       const presetPart = b.number_presets !== undefined ? `, 번호 프리셋 ${b.number_presets.length}개` : '';
       const budgetPart = b.monthly_budget !== undefined ? ', 월간 예산 상한' : '';
       const summary = `회차 ${b.draws.length}개, 구매 내역 ${b.purchase_tickets.length}개, 보관함 ${b.saved_picks.length}개, 복기 기록 ${b.feedback_logs.length}개${presetPart}${budgetPart}`;
-      if (
-        !window.confirm(
-          `${summary}을(를) 현재 데이터에 병합할까요?\n같은 회차 번호는 백업 값으로 바뀌고, 이미 있는 구매·보관 항목은 한 번만 남습니다.`,
-        )
-      ) {
-        return;
-      }
+      setPending({ data: b, summary });
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function onConfirmRestore() {
+    if (!pending) return;
+    const b = pending.data;
+    setBusy(true);
+    try {
       const r = await restoreBackup(b);
       const presetResult = b.number_presets !== undefined ? ` 번호 프리셋 ${r.presetsAdded}개 추가.` : '';
       const budgetResult = r.monthlyBudgetRestored
@@ -305,6 +327,7 @@ function BackupCard() {
       setError(errorMessage(e));
     } finally {
       setBusy(false);
+      setPending(null);
     }
   }
 
@@ -341,6 +364,27 @@ function BackupCard() {
         {msg && <p className="text-sm font-semibold text-emerald-700">{msg}</p>}
         {error && <ErrorText>{error}</ErrorText>}
       </div>
+
+      <ConfirmDialog
+        open={pending !== null}
+        title="백업 파일을 현재 데이터에 병합할까요?"
+        description={
+          pending && (
+            <>
+              <span className="block">{pending.summary}</span>
+              <span className="block">
+                같은 회차 번호는 백업 값으로 바뀌고, 이미 있는 구매·보관 항목은 한 번만 남습니다. 병합한 내용은 되돌릴 수
+                없으니, 필요하면 먼저 지금 데이터를 백업 받아 두세요.
+              </span>
+            </>
+          )
+        }
+        confirmLabel={busy ? '복원 중…' : '병합하기'}
+        tone="primary"
+        busy={busy}
+        onConfirm={onConfirmRestore}
+        onCancel={() => setPending(null)}
+      />
     </Card>
   );
 }
