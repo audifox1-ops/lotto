@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { IntroSplash } from './IntroSplash';
 import { getSalesCountdownKst, type SalesCountdown } from '@/lib/lotto/countdown';
 import { shouldShowIntro } from '@/lib/lotto/intro';
@@ -290,6 +291,17 @@ export function AppShell() {
           과거 통계는 당첨 확률을 높이지 않습니다. 분석 결과는 오락·참고 목적으로만 사용해 주시고, 구매 금액은 여유 있는 범위에서 정하세요. 공식 당첨 결과는 동행복권 사이트에서 확인할 수 있습니다.
           현재 베타 버전이며 데이터는 이 기기의 브라우저에 저장됩니다. 중요한 기록은 데이터 관리 탭에서 전체 백업을 받아 두세요.
         </p>
+        <nav aria-label="정책 및 약관" className="flex flex-wrap items-center justify-center gap-x-1 text-xs font-semibold text-slate-600">
+          <Link href="/privacy" className="inline-flex min-h-[32px] items-center rounded-md px-2 underline-offset-2 transition hover:text-navy-700 hover:underline">
+            개인정보처리방침
+          </Link>
+          <span aria-hidden="true" className="text-slate-300">
+            ·
+          </span>
+          <Link href="/terms" className="inline-flex min-h-[32px] items-center rounded-md px-2 underline-offset-2 transition hover:text-navy-700 hover:underline">
+            이용약관
+          </Link>
+        </nav>
       </footer>
 
       {intro === 'hide' && data.status === 'ready' && (
