@@ -16,9 +16,23 @@ import { Badge, Button, Card, ErrorText, SectionHeader } from './ui';
 
 type RankFilter = 'all' | 1 | 2;
 
+/** 회차 선택: 'recent' = 최근 10회 누적, 숫자 = 그 회차 하나 */
+type RoundSelection = 'recent' | number;
+
+/**
+ * 목록 한 줄. 누적 모드 응답에는 판매점별 집계(1등·2등 배출 횟수, 배출 회차)가 더 붙는다.
+ * 단일 회차 응답에는 없으므로 rank 로부터 0/1 을 채워 같은 화면 로직을 쓴다.
+ */
+type StoreRow = WinningStore & {
+  rank1Count?: number;
+  rank2Count?: number;
+  totalWins?: number;
+  winningRounds?: number[];
+};
+
 type StoresState =
   | { status: 'loading' }
-  | { status: 'ready'; stores: WinningStore[]; empty: boolean }
+  | { status: 'ready'; stores: StoreRow[]; empty: boolean; mode: 'recent' | 'round'; rounds: number[] }
   | { status: 'error'; message: string };
 
 type GpsState =
@@ -42,9 +56,11 @@ const GEO_TIMEOUT = 3;
 
 /** 요청한 지도 중심이 이미 자리 잡았을 때 반복해서 다시 잡지 않기 위한 확대 수준 */
 const FOCUS_ZOOM = 13;
+/** '최근 10회 누적'이 합치는 회차 수 */
+const RECENT_COUNT = 10;
 
 interface StoreWithDistance {
-  store: WinningStore;
+  store: StoreRow;
   /** GPS 위치를 받았을 때만 채워진다 (km) */
   distanceKm: number | null;
 }
@@ -68,6 +84,27 @@ const naverMapUrl = (store: WinningStore) => `https://map.naver.com/v5/search/${
 
 const rankLabel = (store: WinningStore) => (store.rank === 1 ? `1등${store.method ? ` ${store.method}` : ''}` : '2등');
 
+/** 1등 배출 횟수. 단일 회차 응답에는 집계 필드가 없으므로 rank 로 채운다. */
+const rank1CountOf = (store: StoreRow) => store.rank1Count ?? (store.rank === 1 ? 1 : 0);
+/** 2등 배출 횟수. 단일 회차 응답에서는 0 또는 1. */
+const rank2CountOf = (store: StoreRow) => store.rank2Count ?? (store.rank === 2 ? 1 : 0);
+
+/**
+ * 카드·지도 팝업에 붙는 배출 배지.
+ * 누적 모드는 '1등 2회 · 2등 1회', 단일 회차는 예전처럼 '1등 자동' / '2등'.
+ */
+function winBadges(store: StoreRow, mode: 'recent' | 'round'): { key: string; text: string; tone: 'amber' | 'blue' }[] {
+  if (mode === 'round') {
+    return [{ key: 'rank', text: rankLabel(store), tone: store.rank === 1 ? 'amber' : 'blue' }];
+  }
+  const badges: { key: string; text: string; tone: 'amber' | 'blue' }[] = [];
+  const rank1Count = rank1CountOf(store);
+  const rank2Count = rank2CountOf(store);
+  if (rank1Count > 0) badges.push({ key: 'rank1', text: `1등 ${rank1Count}회`, tone: 'amber' });
+  if (rank2Count > 0) badges.push({ key: 'rank2', text: `2등 ${rank2Count}회`, tone: 'blue' });
+  return badges;
+}
+
 /**
  * 1·2등 배출 판매점 지도와 목록. 회차·등수·지역으로 걸러 보고, 정밀 GPS(안 되면 대략 위치)나 지도에서 직접 찍은
  * 기준 위치로 가까운 순서를 볼 수 있다.
@@ -79,7 +116,7 @@ export function StoreMap() {
     () => draws.slice(-10).map((d) => d.round).sort((a, b) => b - a),
     [draws],
   );
-  const [round, setRound] = useState<number>(latestRound);
+  const [round, setRound] = useState<RoundSelection>('recent');
   const [reloadToken, setReloadToken] = useState(0);
   const [state, setState] = useState<StoresState>({ status: 'loading' });
   const [rankFilter, setRankFilter] = useState<RankFilter>('all');
@@ -108,18 +145,23 @@ export function StoreMap() {
   }, [pinMode, mapReady]);
 
   // 회차 목록을 받은 뒤에도 선택 회차가 비어 있으면 최신 회차로 맞춘다.
-  const activeRound = roundOptions.includes(round) || roundOptions.length === 0 ? round : latestRound;
+  const singleRound =
+    typeof round === 'number' ? (roundOptions.includes(round) || roundOptions.length === 0 ? round : latestRound) : latestRound;
 
-  // 회차별 판매점 목록 조회
+  // 판매점 목록 조회 — 기본은 최근 10회 누적, 회차를 고르면 그 회차만.
   useEffect(() => {
     let alive = true;
     const controller = new AbortController();
     setState({ status: 'loading' });
+    const query =
+      round === 'recent'
+        ? `/api/lotto/stores?mode=recent&count=${RECENT_COUNT}${latestRound > 0 ? `&latest=${latestRound}` : ''}`
+        : `/api/lotto/stores?round=${singleRound}`;
     void (async () => {
       try {
-        const res = await fetch(`/api/lotto/stores?round=${activeRound}`, { signal: controller.signal, cache: 'no-store' });
+        const res = await fetch(query, { signal: controller.signal, cache: 'no-store' });
         const json = (await res.json().catch(() => null)) as
-          | { ok: boolean; stores?: WinningStore[]; kind?: string; error?: string }
+          | { ok: boolean; mode?: string; rounds?: number[]; round?: number; stores?: StoreRow[]; kind?: string; error?: string }
           | null;
         if (!alive) return;
         if (!res.ok || !json || !json.ok) {
@@ -130,7 +172,18 @@ export function StoreMap() {
           return;
         }
         const stores = Array.isArray(json.stores) ? json.stores : [];
-        setState({ status: 'ready', stores, empty: json.kind === 'empty' || stores.length === 0 });
+        const rounds = Array.isArray(json.rounds)
+          ? json.rounds.filter((value): value is number => typeof value === 'number')
+          : typeof json.round === 'number'
+            ? [json.round]
+            : [];
+        setState({
+          status: 'ready',
+          stores,
+          empty: json.kind === 'empty' || stores.length === 0,
+          mode: json.mode === 'recent' ? 'recent' : 'round',
+          rounds,
+        });
       } catch (e) {
         if (!alive || (e instanceof DOMException && e.name === 'AbortError')) return;
         setState({ status: 'error', message: '판매점 정보를 불러오지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.' });
@@ -140,7 +193,7 @@ export function StoreMap() {
       alive = false;
       controller.abort();
     };
-  }, [activeRound, reloadToken]);
+  }, [round, singleRound, latestRound, reloadToken]);
 
   // 지도 초기화 (브라우저에서 한 번)
   useEffect(() => {
@@ -201,7 +254,7 @@ export function StoreMap() {
     if (state.status !== 'ready') return [];
     const origin = gps.status === 'ok' ? gps.origin : null;
     const rows = state.stores
-      .filter((s) => rankFilter === 'all' || s.rank === rankFilter)
+      .filter((s) => rankFilter === 'all' || (rankFilter === 1 ? rank1CountOf(s) > 0 : rank2CountOf(s) > 0))
       .filter((s) => regionFilter === 'all' || s.region === regionFilter)
       .map((store) => ({
         store,
@@ -218,10 +271,32 @@ export function StoreMap() {
     if (state.status !== 'ready') return { total: 0, rank1: 0, rank2: 0 };
     return {
       total: state.stores.length,
-      rank1: state.stores.filter((s) => s.rank === 1).length,
-      rank2: state.stores.filter((s) => s.rank === 2).length,
+      rank1: state.stores.filter((s) => rank1CountOf(s) > 0).length,
+      rank2: state.stores.filter((s) => rank2CountOf(s) > 0).length,
     };
   }, [state]);
+
+  /** 누적 모드의 회차 범위 (최근 10회면 1245~1254회) */
+  const roundRange = useMemo(() => {
+    if (state.status !== 'ready' || state.rounds.length === 0) return null;
+    return { min: Math.min(...state.rounds), max: Math.max(...state.rounds), count: state.rounds.length };
+  }, [state]);
+
+  const mode = state.status === 'ready' ? state.mode : 'round';
+
+  const sectionTitle =
+    mode === 'recent'
+      ? `최근 ${roundRange?.count ?? RECENT_COUNT}회 누적 명당`
+      : `${singleRound}회 배출 판매점`;
+
+  const sectionDescription = useMemo(() => {
+    if (state.status !== 'ready') return '동행복권이 공개한 1·2등 배출 판매점 목록을 불러오는 중입니다.';
+    if (state.mode === 'recent' && roundRange) {
+      return `최근 ${roundRange.count}회(${roundRange.min}~${roundRange.max}회) 누적 · 총 ${counts.total}곳 (1등 배출 ${counts.rank1}곳)`;
+    }
+    if (state.mode === 'recent') return `최근 ${RECENT_COUNT}회 누적 · 아직 판매점 정보가 없습니다.`;
+    return `1등 ${counts.rank1}곳 · 2등 ${counts.rank2}곳 · 합계 ${counts.total}곳`;
+  }, [state, roundRange, counts]);
 
   // 지도 위 마커 (1등 금색 · 2등 파랑 · 내 위치 초록) — 기본 PNG 아이콘을 쓰지 않아 Next.js 에서 깨지지 않는다.
   useEffect(() => {
@@ -237,7 +312,7 @@ export function StoreMap() {
     const points: [number, number][] = [];
     for (const { store, distanceKm } of visible) {
       if (store.lat === null || store.lng === null) continue;
-      const isFirst = store.rank === 1;
+      const isFirst = rank1CountOf(store) > 0;
       const marker = L.circleMarker([store.lat, store.lng], {
         radius: isFirst ? 8 : 5,
         color: isFirst ? '#b45309' : '#1d4ed8',
@@ -245,11 +320,16 @@ export function StoreMap() {
         fillColor: isFirst ? '#f59e0b' : '#3b82f6',
         fillOpacity: 0.85,
       });
+      const badges = winBadges(store, mode)
+        .map((badge) => escapeHtml(badge.text))
+        .join(' · ');
+      const latestWon = mode === 'recent' && store.winningRounds && store.winningRounds.length > 0 ? store.winningRounds[0] : null;
       const parts = [
         `<strong>${escapeHtml(store.name)}</strong>`,
-        `<span>${escapeHtml(rankLabel(store))}${distanceKm !== null ? ` · ${escapeHtml(formatDistance(distanceKm))}` : ''}</span>`,
-        `<span>${escapeHtml(store.address || '주소 정보 없음')}</span>`,
+        `<span>${badges}${distanceKm !== null ? ` · ${escapeHtml(formatDistance(distanceKm))}` : ''}</span>`,
       ];
+      if (latestWon !== null) parts.push(`<span>최근 ${latestWon}회 배출</span>`);
+      parts.push(`<span>${escapeHtml(store.address || '주소 정보 없음')}</span>`);
       if (store.phone) parts.push(`<span>${escapeHtml(store.phone)}</span>`);
       const kakao = kakaoMapUrl(store);
       if (kakao) {
@@ -300,7 +380,7 @@ export function StoreMap() {
     if (points.length > 0) {
       map.fitBounds(L.latLngBounds(points).pad(0.2), { maxZoom: 13 });
     }
-  }, [visible, gps, mapReady]);
+  }, [visible, gps, mapReady, mode]);
 
   const applyPosition = useCallback((position: GeolocationPosition, source: LocationSource) => {
     const raw = position.coords.accuracy;
@@ -415,14 +495,15 @@ export function StoreMap() {
       <Card
         title="1·2등 명당 판매점 & 내 주변 지도"
         action={
-          roundOptions.length > 1 ? (
+          roundOptions.length > 0 ? (
             <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
               회차
               <select
-                value={activeRound}
-                onChange={(e) => setRound(Number(e.target.value))}
+                value={round === 'recent' ? 'recent' : singleRound}
+                onChange={(e) => setRound(e.target.value === 'recent' ? 'recent' : Number(e.target.value))}
                 className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-2 text-base"
               >
+                <option value="recent">최근 {RECENT_COUNT}회 누적</option>
                 {roundOptions.map((r) => (
                   <option key={r} value={r}>
                     {r}회
@@ -434,14 +515,7 @@ export function StoreMap() {
         }
       >
         <div className="space-y-4">
-          <SectionHeader
-            title={`${activeRound}회 배출 판매점`}
-            description={
-              state.status === 'ready'
-                ? `1등 ${counts.rank1}곳 · 2등 ${counts.rank2}곳 · 합계 ${counts.total}곳`
-                : '동행복권이 공개한 1·2등 배출 판매점 목록을 불러오는 중입니다.'
-            }
-          />
+          <SectionHeader title={sectionTitle} description={sectionDescription} />
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="등수 필터">
@@ -532,8 +606,9 @@ export function StoreMap() {
             <div ref={mapElRef} className="h-[320px] w-full sm:h-[420px]" aria-label="1·2등 배출 판매점 지도" />
           </div>
           <p className="text-xs text-slate-500">
-            금색 큰 점 = 1등 배출, 파랑 작은 점 = 2등 배출, 초록 점 = 내 위치(옅은 초록 원 = 오차 범위). GPS 가 흔들리거나 실내일
-            때는 &lsquo;지도 직접 찍기&rsquo;를 켜고 지도를 눌러 기준 위치를 잡을 수 있습니다. 지도는 OpenStreetMap 을 씁니다.
+            금색 큰 점 = 1등 배출, 파랑 작은 점 = 2등 배출, 초록 점 = 내 위치(옅은 초록 원 = 오차 범위). 회차를 &lsquo;최근{' '}
+            {RECENT_COUNT}회 누적&rsquo;으로 두면 여러 회차에 나온 판매점이 한 곳으로 합산됩니다. GPS 가 흔들리거나 실내일 때는
+            &lsquo;지도 직접 찍기&rsquo;를 켜고 지도를 눌러 기준 위치를 잡을 수 있습니다. 지도는 OpenStreetMap 을 씁니다.
           </p>
 
           {state.status === 'loading' && <p className="py-6 text-center text-sm text-slate-500">판매점 목록을 불러오는 중입니다…</p>}
@@ -551,14 +626,21 @@ export function StoreMap() {
           title={`판매점 ${visible.length}곳`}
           action={
             <span className="text-xs font-semibold text-slate-500">
-              {gps.status === 'ok' ? (gps.source === 'manual' ? '지정 위치에서 가까운 순' : '가까운 순') : '1등 → 2등 순'}
+              {gps.status === 'ok'
+                ? gps.source === 'manual'
+                  ? '지정 위치에서 가까운 순'
+                  : '가까운 순'
+                : mode === 'recent'
+                  ? '1등 배출 많은 순'
+                  : '1등 → 2등 순'}
             </span>
           }
         >
           {state.empty ? (
             <p className="text-sm text-slate-600">
-              {activeRound}회 1·2등 배출 판매점 정보가 아직 없습니다. 추첨 전이거나 아직 공개되지 않았습니다. 다른 회차를
-              골라 보세요.
+              {mode === 'recent'
+                ? `최근 ${RECENT_COUNT}회 1·2등 배출 판매점 정보가 아직 없습니다. 잠시 뒤 다시 시도하거나 회차를 골라 보세요.`
+                : `${singleRound}회 1·2등 배출 판매점 정보가 아직 없습니다. 추첨 전이거나 아직 공개되지 않았습니다. 다른 회차를 골라 보세요.`}
             </p>
           ) : visible.length === 0 ? (
             <p className="text-sm text-slate-600">선택한 조건에 맞는 판매점이 없습니다. 등수나 지역 필터를 바꿔 보세요.</p>
@@ -566,6 +648,7 @@ export function StoreMap() {
             <ul className="grid gap-2 sm:grid-cols-2">
               {visible.map(({ store, distanceKm }) => {
                 const kakao = kakaoMapUrl(store);
+                const latestWon = mode === 'recent' && store.winningRounds && store.winningRounds.length > 0 ? store.winningRounds[0] : null;
                 return (
                   <li key={`${store.id}-${store.rank}`} className="rounded-xl border border-slate-200 p-3">
                     <div className="flex items-start justify-between gap-2">
@@ -578,10 +661,17 @@ export function StoreMap() {
                         <p className="mt-1 break-keep text-xs text-slate-600">{store.address || '주소 정보 없음'}</p>
                         <p className="mt-0.5 text-xs text-slate-500">{store.phone ?? '전화번호 없음'}</p>
                       </div>
-                      <div className="shrink-0 text-right">
-                        <Badge tone={store.rank === 1 ? 'amber' : 'blue'}>{rankLabel(store)}</Badge>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        {winBadges(store, mode).map((badge) => (
+                          <Badge key={badge.key} tone={badge.tone}>
+                            {badge.text}
+                          </Badge>
+                        ))}
+                        {latestWon !== null && (
+                          <span className="text-[11px] font-semibold text-slate-500">최근 {latestWon}회</span>
+                        )}
                         {distanceKm !== null && Number.isFinite(distanceKm) && (
-                          <p className="mt-1 text-xs font-bold text-emerald-700">{formatDistance(distanceKm)}</p>
+                          <p className="text-xs font-bold text-emerald-700">{formatDistance(distanceKm)}</p>
                         )}
                       </div>
                     </div>
@@ -624,8 +714,8 @@ export function StoreMap() {
             </ul>
           )}
           <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
-            지난 회차의 1·2등 배출 판매점은 그 회차에 1·2등이 나온 곳을 알려 줄 뿐입니다. 로또는 매 회차 독립 추첨이라
-            어느 판매점에서 사도 1게임의 1등 확률은 1/8,145,060 으로 같습니다. 명당 기록은 참고용으로만 봐 주세요.
+            지난 회차의 1·2등 배출 기록을 모아 보여 줄 뿐 다음 회차를 예고하지는 않습니다. 로또는 매 회차 독립 추첨이라 어느
+            판매점에서 사도 1게임의 1등 확률은 1/8,145,060 으로 같습니다. 명당 기록은 참고용으로만 봐 주세요.
           </p>
         </Card>
       )}

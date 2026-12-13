@@ -24,6 +24,17 @@ export interface WinningStore {
   closed: boolean;
 }
 
+export interface AggregatedStore extends WinningStore {
+  /** 최근 N회에서 1등을 배출한 횟수 (회차 기준) */
+  rank1Count: number;
+  /** 최근 N회에서 2등을 배출한 횟수 (회차 기준) */
+  rank2Count: number;
+  /** rank1Count + rank2Count */
+  totalWins: number;
+  /** 1·2등을 배출한 회차 (내림차순). 회차를 모르는 항목은 빠진다 */
+  winningRounds: number[];
+}
+
 export interface HttpInfo {
   status?: number;
   location?: string | null;
@@ -36,6 +47,9 @@ export const WN_SHP_REFERER: string;
 export const WN_SHP_USER_AGENT: string;
 
 export function wnShpUrl(round: number): string;
+export function storeAggregateKey(store: Partial<WinningStore>): string;
+export function aggregateStores(stores: WinningStore[]): AggregatedStore[];
+export function compareAggregatedStores(a: AggregatedStore, b: AggregatedStore): number;
 export function readStoreMethod(code: unknown, label: unknown): StoreMethod | null;
 export function readCoordinates(lat: unknown, lng: unknown): { lat: number | null; lng: number | null };
 export function parseWinningStoresPayload(

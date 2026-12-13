@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aggregateStores,
   latestRoundCandidate,
   parseWinningStoresPayload,
   readCoordinates,
   readStoreMethod,
   wnShpUrl,
 } from '../stores.mjs';
+import type { WinningStore } from '../stores.mjs';
 import { formatDistance, haversineKm } from '../geo';
 
 /** 실제 응답(2026-12-13 확인)과 같은 모양의 판매점 행 */
@@ -224,6 +226,126 @@ describe('latestRoundCandidate: 기준 시각의 최신 회차', () => {
     expect(latestRoundCandidate(new Date('2026-12-12T12:00:00Z'))).toBe(1254);
     // 2026-12-19(토) 12:00 KST → 직전 추첨분
     expect(latestRoundCandidate(new Date('2026-12-19T03:00:00Z'))).toBe(1254);
+  });
+});
+
+/** aggregateStores 테스트용 판매점 한 건 */
+function aggregated(overrides: Partial<WinningStore> = {}): WinningStore {
+  return {
+    id: 'S1',
+    name: '명당복권',
+    address: '서울 중구 을지로 1',
+    phone: '02-000-0000',
+    region: '서울',
+    rank: 1,
+    method: '자동',
+    lat: 37.5,
+    lng: 127,
+    round: 1254,
+    isOnline: false,
+    closed: false,
+    ...overrides,
+  };
+}
+
+describe('aggregateStores: 최근 N회 누적 명당', () => {
+  it('같은 판매점이 여러 회차에 나오면 한 줄로 묶고 1등·2등 횟수를 센다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'A', round: 1254, rank: 1 }),
+      aggregated({ id: 'A', round: 1253, rank: 1 }),
+      aggregated({ id: 'A', round: 1252, rank: 2, method: null }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'A', rank1Count: 2, rank2Count: 1, totalWins: 3 });
+    expect(rows[0].winningRounds).toEqual([1254, 1253, 1252]);
+    // 1등이 한 번이라도 있으면 대표 등수는 1등
+    expect(rows[0].rank).toBe(1);
+  });
+
+  it('한 회차 안의 같은 판매점·같은 등수 중복은 한 번만 센다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'A', round: 1254, rank: 2, method: null }),
+      aggregated({ id: 'A', round: 1254, rank: 2, method: null }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ rank1Count: 0, rank2Count: 1, totalWins: 1, rank: 2 });
+    expect(rows[0].winningRounds).toEqual([1254]);
+  });
+
+  it('판매점 번호가 없으면 이름+주소로 묶고, 주소가 다르면 따로 남긴다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: '', name: '같은이름', address: '서울 강남구 1', round: 1254 }),
+      aggregated({ id: '', name: '같은이름', address: '서울 강남구 1', round: 1253 }),
+      aggregated({ id: '', name: '같은이름', address: '부산 해운대구 2', round: 1252 }),
+    ]);
+    expect(rows).toHaveLength(2);
+    const seoul = rows.find((row) => row.address === '서울 강남구 1');
+    expect(seoul).toMatchObject({ rank1Count: 2, totalWins: 2 });
+    expect(rows.find((row) => row.address === '부산 해운대구 2')?.rank1Count).toBe(1);
+  });
+
+  it('기본 정렬은 1등 배출 많은 순 → 총 배출 많은 순 → 이름순', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'C', name: '다복권', round: 1254, rank: 2, method: null }),
+      aggregated({ id: 'C', name: '다복권', round: 1253, rank: 2, method: null }),
+      aggregated({ id: 'B', name: '나복권', round: 1254, rank: 1 }),
+      aggregated({ id: 'B', name: '나복권', round: 1253, rank: 2, method: null }),
+      aggregated({ id: 'A', name: '가복권', round: 1254, rank: 1 }),
+      aggregated({ id: 'E', name: '마복권', round: 1254, rank: 1 }),
+      aggregated({ id: 'D', name: '라복권', round: 1254, rank: 2, method: null }),
+    ]);
+    // 나복권(1등 1·2등 1 = 2회)이 가복권(1등 1 = 1회)보다 먼저, 1등 배출이 같으면 총 배출이 많은 순.
+    expect(rows.map((row) => row.name)).toEqual(['나복권', '가복권', '마복권', '다복권', '라복권']);
+  });
+
+  it('한 회차만 넣으면 예전 단일 회차 화면과 같은 값이 나온다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'A', name: '가복권', rank: 1, method: '수동' }),
+      aggregated({ id: 'B', name: '나복권', rank: 2, method: null }),
+    ]);
+    expect(rows).toHaveLength(2);
+    const first = rows.find((row) => row.id === 'A');
+    const second = rows.find((row) => row.id === 'B');
+    expect(first).toMatchObject({ rank: 1, rank1Count: 1, rank2Count: 0, totalWins: 1, method: '수동' });
+    expect(second).toMatchObject({ rank: 2, rank1Count: 0, rank2Count: 1, totalWins: 1 });
+  });
+
+  it('가장 최근 회차의 좌표·전화·주소를 남기고, 없으면 쓰던 값을 유지한다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'A', round: 1254, address: '서울 중구 새주소', phone: '02-111-1111', lat: 37.6, lng: 127.1 }),
+      // 최신 회차에 좌표가 비어 있어도 예전 좌표를 버리지 않는다.
+      aggregated({ id: 'A', round: 1253, address: '서울 중구 옛주소', phone: null, lat: null, lng: null }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      address: '서울 중구 새주소',
+      phone: '02-111-1111',
+      lat: 37.6,
+      lng: 127.1,
+      round: 1254,
+    });
+  });
+
+  it('최신 회차에 주소·지역이 비어 있으면 이전 회차 값을 유지한다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'A', round: 1254, address: '', region: '', phone: '' }),
+      aggregated({ id: 'A', round: 1253, address: '부산 해운대구 센텀로 1', region: '부산' }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ address: '부산 해운대구 센텀로 1', region: '부산' });
+  });
+
+  it('폐점 여부는 가장 최근 회차 기록을 따른다', () => {
+    const rows = aggregateStores([
+      aggregated({ id: 'A', round: 1254, closed: true }),
+      aggregated({ id: 'A', round: 1253, closed: false }),
+    ]);
+    expect(rows[0].closed).toBe(true);
+  });
+
+  it('빈 목록·잘못된 항목은 조용히 건너뛴다', () => {
+    expect(aggregateStores([])).toEqual([]);
+    expect(aggregateStores([null, undefined, {}, { id: '', name: '' }] as unknown as WinningStore[])).toEqual([]);
   });
 });
 
