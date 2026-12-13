@@ -200,12 +200,6 @@ function markovDistribution(draws: Draw[]): number[] {
   return nextProbabilities(draws, 1, 0);
 }
 
-function strategyDistribution(draws: Draw[], strategy: Strategy, freqWeight: number): number[] {
-  if (strategy === 'A') return balanceDistribution(draws, freqWeight);
-  if (strategy === 'B') return coldDistribution(draws);
-  return markovDistribution(draws);
-}
-
 /* --------------------------------------------------------------- regime */
 
 /** 장기 미출현(LONG_ABSENCE 회 이상) 번호 수 (현재 시점) */

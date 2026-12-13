@@ -59,7 +59,7 @@ export function splitTenths(counts: number[]): number[] {
   if (total <= 0) return counts.map(() => 0);
   const exact = counts.map((c) => (c * 1000) / total);
   const base = exact.map((e) => Math.floor(e));
-  let rest = 1000 - base.reduce((a, b) => a + b, 0);
+  const rest = 1000 - base.reduce((a, b) => a + b, 0);
   const order = exact
     .map((e, i) => ({ i, remainder: e - base[i] }))
     .sort((a, b) => b.remainder - a.remainder || a.i - b.i);

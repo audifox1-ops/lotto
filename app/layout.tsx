@@ -31,7 +31,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ko">
       <head>
-        {/* eslint-disable-next-line @next/next/no-css-tags */}
         <link rel="stylesheet" href={PRETENDARD_CSS} />
       </head>
       <body className="min-h-screen bg-slate-50 font-sans text-slate-800 antialiased">

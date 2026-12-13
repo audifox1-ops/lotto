@@ -172,7 +172,6 @@ export function Lab() {
                 </thead>
                 <tbody>
                   {report.modes.map((m) => {
-                    const wins = m.rankCounts.slice(1).reduce((a, b) => a + b, 0);
                     return (
                       <tr key={m.label} className="border-b border-slate-100">
                         <td className="py-2 pr-3 font-semibold">
