@@ -1,9 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LayerGroup, Map as LeafletMap } from 'leaflet';
+import type { LayerGroup, LeafletMouseEvent, Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { formatDistance, haversineKm, type Coordinates } from '@/lib/lotto/geo';
+import {
+  accuracyCircleRadius,
+  locationStatusText,
+  originKey,
+  type LocationSource,
+} from '@/lib/lotto/userLocation';
 import type { WinningStore } from '@/lib/lotto/stores.mjs';
 import { useData } from './DataProvider';
 import { Badge, Button, Card, ErrorText, SectionHeader } from './ui';
@@ -18,8 +24,24 @@ type StoresState =
 type GpsState =
   | { status: 'idle'; origin: null; message: string }
   | { status: 'locating'; origin: null; message: string }
-  | { status: 'ok'; origin: Coordinates; message: string }
+  | {
+      status: 'ok';
+      origin: Coordinates;
+      /** GPS 가 알려 준 오차 반경(m). 지도에서 직접 지정했으면 null */
+      accuracyMeters: number | null;
+      /** gps = 정밀 GPS, approximate = 대략 위치로 대체, manual = 지도에서 직접 지정 */
+      source: LocationSource;
+      message: string;
+    }
   | { status: 'denied' | 'unavailable' | 'unsupported'; origin: null; message: string };
+
+/** GeolocationPositionError.code 값 (브라우저마다 상수 객체가 달라 숫자로 비교한다) */
+const GEO_PERMISSION_DENIED = 1;
+const GEO_POSITION_UNAVAILABLE = 2;
+const GEO_TIMEOUT = 3;
+
+/** 요청한 지도 중심이 이미 자리 잡았을 때 반복해서 다시 잡지 않기 위한 확대 수준 */
+const FOCUS_ZOOM = 13;
 
 interface StoreWithDistance {
   store: WinningStore;
@@ -47,7 +69,8 @@ const naverMapUrl = (store: WinningStore) => `https://map.naver.com/v5/search/${
 const rankLabel = (store: WinningStore) => (store.rank === 1 ? `1등${store.method ? ` ${store.method}` : ''}` : '2등');
 
 /**
- * 1·2등 배출 판매점 지도와 목록. 회차·등수·지역으로 걸러 보고, 현재 위치로 가까운 순서를 볼 수 있다.
+ * 1·2등 배출 판매점 지도와 목록. 회차·등수·지역으로 걸러 보고, 정밀 GPS(안 되면 대략 위치)나 지도에서 직접 찍은
+ * 기준 위치로 가까운 순서를 볼 수 있다.
  * 지도는 OpenStreetMap 타일을 쓰는 Leaflet 이며 API 키가 필요 없다.
  */
 export function StoreMap() {
@@ -69,6 +92,20 @@ export function StoreMap() {
   const userLayerRef = useRef<LayerGroup | null>(null);
   const leafletRef = useRef<typeof import('leaflet') | null>(null);
   const [mapReady, setMapReady] = useState(false);
+  /** '지도 직접 찍기' 모드 — 켜져 있을 때만 지도 클릭이 기준점을 옮긴다 */
+  const [pinMode, setPinMode] = useState(false);
+  const pinModeRef = useRef(false);
+  /** 위치 요청 세대. 새 요청·초기화 뒤에 도착한 옛 응답은 버린다 */
+  const gpsRequestRef = useRef(0);
+  /** 마지막으로 지도 중심을 맞춘 기준점(originKey). 필터가 바뀌어도 같은 자리면 다시 잡지 않는다 */
+  const centeredOriginRef = useRef<string | null>(null);
+
+  // 모드에 맞춰 지도 커서를 바꾸고, 지도 클릭 핸들러가 읽는 ref 를 맞춘다.
+  useEffect(() => {
+    pinModeRef.current = pinMode;
+    const map = mapRef.current;
+    if (map) map.getContainer().style.cursor = pinMode ? 'crosshair' : '';
+  }, [pinMode, mapReady]);
 
   // 회차 목록을 받은 뒤에도 선택 회차가 비어 있으면 최신 회차로 맞춘다.
   const activeRound = roundOptions.includes(round) || roundOptions.length === 0 ? round : latestRound;
@@ -122,6 +159,25 @@ export function StoreMap() {
       layerRef.current = L.layerGroup().addTo(map);
       userLayerRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
+
+      // '지도 직접 찍기' 모드에서만 클릭한 지점을 기준 위치로 삼는다.
+      // (모드가 꺼져 있으면 평소처럼 지도를 움직이거나 팝업을 열 수 있다.)
+      const onMapClick = (event: LeafletMouseEvent) => {
+        if (!pinModeRef.current) return;
+        const { lat, lng } = event.latlng;
+        gpsRequestRef.current += 1;
+        centeredOriginRef.current = null;
+        setGps({
+          status: 'ok',
+          origin: { lat, lng },
+          accuracyMeters: null,
+          source: 'manual',
+          message: locationStatusText('manual', null),
+        });
+        setPinMode(false);
+      };
+      map.on('click', onMapClick);
+
       setMapReady(true);
     })();
     return () => {
@@ -207,23 +263,83 @@ export function StoreMap() {
     }
 
     if (gps.status === 'ok' && gps.origin) {
-      L.circleMarker([gps.origin.lat, gps.origin.lng], {
+      const { lat, lng } = gps.origin;
+      const radius = accuracyCircleRadius(gps.accuracyMeters);
+      if (radius !== null) {
+        // 오차 범위를 옅게 깔아서 "이 근처 어디쯤"인지 눈으로 보이게 한다.
+        L.circle([lat, lng], {
+          radius,
+          color: '#059669',
+          weight: 1,
+          opacity: 0.45,
+          fillColor: '#10b981',
+          fillOpacity: 0.12,
+          interactive: false,
+        }).addTo(userLayer);
+      }
+      L.circleMarker([lat, lng], {
         radius: 9,
         color: '#065f46',
         weight: 3,
         fillColor: '#10b981',
         fillOpacity: 1,
       })
-        .bindPopup('내 위치')
+        .bindPopup(gps.source === 'manual' ? '지도에서 지정한 위치' : '내 위치')
         .addTo(userLayer);
-      map.setView([gps.origin.lat, gps.origin.lng], 11);
+
+      // 기준점이 바뀌었거나 사용자가 '내 위치로 이동'을 눌렀을 때만 중심을 다시 잡는다.
+      // 필터만 바뀌는 경우에는 사용자가 보고 있던 지도 위치를 건드리지 않는다.
+      const key = originKey(gps.origin);
+      if (key !== null && key !== centeredOriginRef.current) {
+        map.setView([lat, lng], FOCUS_ZOOM);
+        centeredOriginRef.current = key;
+      }
       return;
     }
+    centeredOriginRef.current = null;
     if (points.length > 0) {
       map.fitBounds(L.latLngBounds(points).pad(0.2), { maxZoom: 13 });
     }
   }, [visible, gps, mapReady]);
 
+  const applyPosition = useCallback((position: GeolocationPosition, source: LocationSource) => {
+    const raw = position.coords.accuracy;
+    const accuracyMeters = Number.isFinite(raw) ? raw : null;
+    setGps({
+      status: 'ok',
+      origin: { lat: position.coords.latitude, lng: position.coords.longitude },
+      accuracyMeters,
+      source,
+      message: locationStatusText(source, accuracyMeters),
+    });
+  }, []);
+
+  const gpsFailure = useCallback((code: number | null | undefined): GpsState => {
+    if (code === GEO_PERMISSION_DENIED) {
+      return {
+        status: 'denied',
+        origin: null,
+        message: '위치 권한이 거부되었습니다. 브라우저의 사이트 설정에서 위치 접근을 허용하면 내 주변 판매점을 찾을 수 있습니다.',
+      };
+    }
+    if (code === GEO_POSITION_UNAVAILABLE) {
+      return {
+        status: 'unavailable',
+        origin: null,
+        message: '현재 위치를 확인할 수 없습니다. 잠시 뒤 다시 시도하거나 지도에서 위치를 직접 찍어 보세요.',
+      };
+    }
+    return {
+      status: 'unavailable',
+      origin: null,
+      message: '위치 확인 시간이 초과되었습니다. 잠시 뒤 다시 시도하거나 지도에서 위치를 직접 찍어 보세요.',
+    };
+  }, []);
+
+  /**
+   * 정밀 GPS 를 먼저 시도하고, 실내처럼 신호를 못 잡으면 대략 위치로 한 번만 물러난다.
+   * (예전에는 처음부터 대략 위치를 써서 동네가 아니라 도시 단위 즈음으로 잡히곤 했다.)
+   */
   const findNearby = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGps({
@@ -233,32 +349,66 @@ export function StoreMap() {
       });
       return;
     }
-    setGps({ status: 'locating', origin: null, message: '현재 위치를 확인하는 중입니다…' });
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    const geo = navigator.geolocation;
+    const request = (options: PositionOptions) =>
+      new Promise<GeolocationPosition>((resolve, reject) => {
+        geo.getCurrentPosition(resolve, reject, options);
+      });
+    gpsRequestRef.current += 1;
+    const requestId = gpsRequestRef.current;
+    const current = () => gpsRequestRef.current === requestId;
+
+    setPinMode(false);
+    setGps({ status: 'locating', origin: null, message: '정밀 GPS 로 현재 위치를 확인하는 중입니다…' });
+
+    void (async () => {
+      try {
+        const position = await request({ enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 });
+        if (current()) applyPosition(position, 'gps');
+        return;
+      } catch (error) {
+        if (!current()) return;
+        const code = (error as GeolocationPositionError | null)?.code;
+        if (code === GEO_PERMISSION_DENIED) {
+          setGps(gpsFailure(GEO_PERMISSION_DENIED));
+          return;
+        }
+        if (code !== GEO_TIMEOUT && code !== GEO_POSITION_UNAVAILABLE) {
+          setGps(gpsFailure(code));
+          return;
+        }
+        // 고정밀 요청이 실패했을 때만, 딱 한 번 대략 위치로 다시 시도한다.
         setGps({
-          status: 'ok',
-          origin: { lat: pos.coords.latitude, lng: pos.coords.longitude },
-          message: '현재 위치에서 가까운 순서로 정렬했습니다.',
-        });
-      },
-      (err) => {
-        const denied = err.code === err.PERMISSION_DENIED;
-        setGps({
-          status: denied ? 'denied' : 'unavailable',
+          status: 'locating',
           origin: null,
-          message: denied
-            ? '위치 권한이 거부되었습니다. 브라우저의 사이트 설정에서 위치 접근을 허용하면 내 주변 판매점을 찾을 수 있습니다.'
-            : err.code === err.POSITION_UNAVAILABLE
-              ? '현재 위치를 확인할 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
-              : '위치 확인 시간이 초과되었습니다. 잠시 뒤 다시 시도해 주세요.',
+          message: '정밀 GPS 신호가 약해 대략 위치로 한 번 더 확인하는 중입니다…',
         });
-      },
-      { enableHighAccuracy: false, timeout: 12_000, maximumAge: 60_000 },
-    );
+        try {
+          const position = await request({ enableHighAccuracy: false, timeout: 10_000, maximumAge: 0 });
+          if (current()) applyPosition(position, 'approximate');
+        } catch (fallbackError) {
+          if (!current()) return;
+          setGps(gpsFailure((fallbackError as GeolocationPositionError | null)?.code));
+        }
+      }
+    })();
+  }, [applyPosition, gpsFailure]);
+
+  /** GPS·직접 지정 위치를 모두 지운다. */
+  const clearGps = useCallback(() => {
+    gpsRequestRef.current += 1; // 진행 중인 위치 요청 결과는 버린다.
+    centeredOriginRef.current = null;
+    setPinMode(false);
+    setGps({ status: 'idle', origin: null, message: '' });
   }, []);
 
-  const clearGps = useCallback(() => setGps({ status: 'idle', origin: null, message: '' }), []);
+  /** 현재 기준점을 화면 가운데로 다시 잡는다. */
+  const recenterOrigin = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || gps.status !== 'ok') return;
+    map.setView([gps.origin.lat, gps.origin.lng], FOCUS_ZOOM);
+    centeredOriginRef.current = originKey(gps.origin);
+  }, [gps]);
 
   return (
     <div className="space-y-4">
@@ -332,26 +482,49 @@ export function StoreMap() {
               </select>
             </label>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" onClick={findNearby} disabled={gps.status === 'locating'}>
                 {gps.status === 'locating' ? '위치 확인 중…' : '📍 내 주변 찾기 (GPS)'}
               </Button>
-              {gps.status === 'ok' && <Button onClick={clearGps}>거리 정렬 끄기</Button>}
+              <Button
+                onClick={() => setPinMode((value) => !value)}
+                aria-pressed={pinMode}
+                aria-label="지도에서 위치를 직접 찍기"
+                className={pinMode ? 'border-blue-500 text-blue-700 ring-2 ring-blue-200' : ''}
+              >
+                {pinMode ? '지도 누르기 취소' : '🎯 지도 직접 찍기'}
+              </Button>
+              {gps.status === 'ok' && (
+                <>
+                  <Button onClick={recenterOrigin}>
+                    {gps.source === 'manual' ? '📍 지정 위치로 이동' : '📍 내 위치로 이동'}
+                  </Button>
+                  <Button onClick={clearGps}>위치 초기화</Button>
+                </>
+              )}
             </div>
           </div>
 
-          {gps.message && (
+          {(pinMode || gps.message) && (
             <p
               role="status"
               className={`rounded-lg px-3 py-2 text-sm ${
-                gps.status === 'ok'
-                  ? 'bg-emerald-50 text-emerald-800'
-                  : gps.status === 'locating'
-                    ? 'bg-slate-50 text-slate-700'
-                    : 'bg-amber-50 text-amber-900'
+                pinMode
+                  ? 'bg-blue-50 text-blue-900'
+                  : gps.status === 'ok'
+                    ? gps.source === 'gps'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : gps.source === 'manual'
+                        ? 'bg-sky-50 text-sky-900'
+                        : 'bg-amber-50 text-amber-900'
+                    : gps.status === 'locating'
+                      ? 'bg-slate-50 text-slate-700'
+                      : 'bg-amber-50 text-amber-900'
               }`}
             >
-              {gps.message}
+              {pinMode
+                ? '지도에서 기준으로 삼을 지점을 눌러 주세요. 누른 지점에서 가까운 순서로 정렬합니다.'
+                : gps.message}
             </p>
           )}
 
@@ -359,8 +532,8 @@ export function StoreMap() {
             <div ref={mapElRef} className="h-[320px] w-full sm:h-[420px]" aria-label="1·2등 배출 판매점 지도" />
           </div>
           <p className="text-xs text-slate-500">
-            금색 큰 점 = 1등 배출, 파랑 작은 점 = 2등 배출, 초록 점 = 내 위치. 지도를 움직인 뒤에는 목록의 거리도 같은 기준으로
-            정렬됩니다. 지도는 OpenStreetMap 을 씁니다.
+            금색 큰 점 = 1등 배출, 파랑 작은 점 = 2등 배출, 초록 점 = 내 위치(옅은 초록 원 = 오차 범위). GPS 가 흔들리거나 실내일
+            때는 &lsquo;지도 직접 찍기&rsquo;를 켜고 지도를 눌러 기준 위치를 잡을 수 있습니다. 지도는 OpenStreetMap 을 씁니다.
           </p>
 
           {state.status === 'loading' && <p className="py-6 text-center text-sm text-slate-500">판매점 목록을 불러오는 중입니다…</p>}
@@ -378,7 +551,7 @@ export function StoreMap() {
           title={`판매점 ${visible.length}곳`}
           action={
             <span className="text-xs font-semibold text-slate-500">
-              {gps.status === 'ok' ? '가까운 순' : '1등 → 2등 순'}
+              {gps.status === 'ok' ? (gps.source === 'manual' ? '지정 위치에서 가까운 순' : '가까운 순') : '1등 → 2등 순'}
             </span>
           }
         >
