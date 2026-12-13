@@ -45,16 +45,30 @@ async function fetchRound(round: number): Promise<Draw | null> {
  *          'error' = 동행복권 조회 실패 (그때까지 가져온 회차는 포함)
  */
 export async function GET(request: Request) {
+  try {
+    return await handleSync(request);
+  } catch (e) {
+    // 이 바깥으로 예외가 새면 호스팅 기본 오류 페이지(HTML)가 나가서 앱이 원인을 구분하지 못한다. 항상 JSON 으로 답한다.
+    console.error('[sync] unexpected error', e);
+    return NextResponse.json(
+      { ok: false, kind: 'server', error: '앱 서버 처리 중 예기치 않은 오류가 발생했습니다.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
+
+async function handleSync(request: Request) {
   const url = new URL(request.url);
   const after = Number(url.searchParams.get('after') ?? '0');
   if (!Number.isInteger(after) || after < 0) {
-    return NextResponse.json({ ok: false, error: 'after 는 0 이상의 정수여야 합니다.' }, { status: 400 });
+    return NextResponse.json({ ok: false, kind: 'server', error: 'after 는 0 이상의 정수여야 합니다.' }, { status: 400 });
   }
 
   const draws: Draw[] = [];
   let round = after + 1;
   let stopped: 'end' | 'limit' | 'error' = 'limit';
   let error: string | undefined;
+  let kind: 'upstream' | undefined;
 
   for (let i = 0; i < MAX_PER_CALL; i++) {
     try {
@@ -67,6 +81,7 @@ export async function GET(request: Request) {
       round += 1;
     } catch (e) {
       stopped = 'error';
+      kind = 'upstream';
       error = e instanceof Error ? e.message : '알 수 없는 오류가 발생했습니다.';
       break;
     }
@@ -74,10 +89,10 @@ export async function GET(request: Request) {
 
   const latest = draws.length > 0 ? draws[draws.length - 1].round : after;
   // 같은 요청이 여러 베타 테스터에게서 동시에 들어와도 동행복권 서버에는 5분에 한 번만 나가도록 CDN 에 캐시한다.
-  // 실패 응답은 캐시하지 않아, 점검이 끝나면 바로 다시 조회되게 한다.
+  // 실패 응답과 "새 회차 없음" 응답은 캐시하지 않는다. 추첨 전에 받은 빈 응답이 추첨 직후까지 남아 있으면 안 되기 때문이다.
   const headers: Record<string, string> =
-    stopped === 'error'
+    stopped === 'error' || draws.length === 0
       ? { 'Cache-Control': 'no-store' }
       : { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
-  return NextResponse.json({ ok: true, draws, latest, stopped, error }, { headers });
+  return NextResponse.json({ ok: true, draws, latest, stopped, error, kind }, { headers });
 }

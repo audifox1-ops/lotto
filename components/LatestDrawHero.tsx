@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import type { Draw } from '@/lib/lotto/types';
 import { buildLatestDrawSummary, formatKrwShort, WIN_TYPE_LABEL, type WinTypeKey } from '@/lib/lotto/latestDrawSummary';
-import { ballGradient, ballPalette } from '@/lib/lotto/intro';
+import { ballPalette, ballStyle } from '@/lib/lotto/intro';
+import { kstDateString } from '@/lib/lotto/drawTiming';
+import type { SalesCountdown } from '@/lib/lotto/countdown';
 
 /** 비율 막대 색: 자동(딥 블루) · 수동(앰버) · 반자동(에메랄드) */
 const SEGMENT_CLASS: Record<WinTypeKey, string> = {
@@ -17,7 +19,7 @@ function Ball({ n, size = 'md' }: { n: number; size?: 'md' | 'bonus' }) {
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-extrabold shadow-inner ${
         size === 'bonus' ? 'ring-2 ring-slate-300 ring-offset-1' : ''
       } h-9 w-9 text-sm sm:h-11 sm:w-11 sm:text-base`}
-      style={{ background: ballGradient(palette), color: palette.text }}
+      style={{ ...ballStyle(palette), color: palette.text }}
     >
       {n}
     </span>
@@ -40,16 +42,29 @@ function Metric({ label, value, lines }: { label: string; value: string; lines: 
 
 interface LatestDrawHeroProps {
   draws: Draw[];
-  /** 판매 마감 카운트다운 문구 (AppShell 에서 주기적으로 갱신해 넘긴다) */
-  countdownLabel: string | null;
+  /** 판매 마감 카운트다운 (AppShell 에서 주기적으로 갱신해 넘긴다) */
+  countdown: SalesCountdown | null;
   /** 최신 회차의 자동·수동 집계를 백그라운드에서 조회하는 중이면 true */
   winTypeChecking: boolean;
 }
 
+/**
+ * 상단 배지 문구. 판매 중이면 마감까지 남은 시간을 그대로 보여 준다.
+ * 추첨 대기·결과 반영 중이면 이미 추첨된 회차가 아니라 "다음 회차"의 상태이므로 회차 번호를 붙인다.
+ * 이번 토요일 추첨 결과가 이미 들어와 있으면 배지를 숨긴다.
+ */
+function badgeText(countdown: SalesCountdown | null, latestRound: number, latestDate: string | null): string | null {
+  if (!countdown) return null;
+  if (countdown.status === 'open') return countdown.label;
+  if (latestDate !== null && latestDate >= kstDateString(countdown.deadline)) return null;
+  return `제 ${(latestRound + 1).toLocaleString('ko-KR')}회 · ${countdown.label}`;
+}
+
 /** 입장 직후 메인 상단의 최신 회차 당첨 요약 카드. */
-export function LatestDrawHero({ draws, countdownLabel, winTypeChecking }: LatestDrawHeroProps) {
+export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDrawHeroProps) {
   const summary = useMemo(() => buildLatestDrawSummary(draws), [draws]);
   if (!summary) return null;
+  const countdownLabel = badgeText(countdown, summary.round, summary.date);
 
   const { firstPrizeGross, firstPrizeNet } = summary;
   const prizeLines: string[] = [];

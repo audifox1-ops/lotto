@@ -178,9 +178,15 @@ export function LedgerCard() {
                     <li key={r.month} className="rounded-xl border border-slate-200 p-3">
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-bold text-slate-800">{r.month}</p>
-                        <p className={`text-sm font-bold tabular-nums ${r.net >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                          순손익 {signedWon(r.net)}
-                        </p>
+                        {r.gradedTickets === 0 ? (
+                          <p className="text-sm font-bold text-slate-600">
+                            추첨 대기 <span className="block text-xs font-normal">구매 {won(r.pendingSpent)} 포함</span>
+                          </p>
+                        ) : (
+                          <p className={`text-sm font-bold tabular-nums ${r.net >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            순손익 {signedWon(r.net)}
+                          </p>
+                        )}
                       </div>
                       <dl className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-600">
                         <div>
@@ -211,9 +217,15 @@ export function LedgerCard() {
                           <td className="py-2 pr-3">{r.month}</td>
                           <td className="py-2 pr-3 text-right">{won(r.spent)}</td>
                           <td className="py-2 pr-3 text-right">{won(r.won)}</td>
-                          <td className={`py-2 text-right font-semibold ${r.net >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                            {signedWon(r.net)}
-                          </td>
+                          {r.gradedTickets === 0 ? (
+                            <td className="py-2 text-right font-semibold text-slate-600" title={`추첨 대기 구매 ${won(r.pendingSpent)} 포함`}>
+                              추첨 대기
+                            </td>
+                          ) : (
+                            <td className={`py-2 text-right font-semibold ${r.net >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              {signedWon(r.net)}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>

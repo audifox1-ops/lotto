@@ -19,7 +19,11 @@ export interface MonthlyLedgerRow {
   tickets: number;
   spent: number;
   won: number;
-  /** won − spent */
+  /** 추첨 결과가 아직 없는 구매액 (spent 에 포함됨) */
+  pendingSpent: number;
+  /** 추첨 결과가 있는 티켓 수 */
+  gradedTickets: number;
+  /** won − spent (추첨 대기 구매액도 spent 에 포함된다) */
   net: number;
 }
 
@@ -71,7 +75,7 @@ function emptyWins(): Record<RankNumber, number> {
 
 export function calculateLottoLedger(tickets: PurchaseTicket[], draws: Draw[]): LottoLedger {
   const drawsByRound = new Map<number, Draw>(draws.map((d) => [d.round, d]));
-  const monthlyMap = new Map<string, { month: string; tickets: number; spent: number; won: number }>();
+  const monthlyMap = new Map<string, Omit<MonthlyLedgerRow, 'net'>>();
   const wins = emptyWins();
   const rounds = new Set<number>();
 
@@ -88,7 +92,7 @@ export function calculateLottoLedger(tickets: PurchaseTicket[], draws: Draw[]): 
     const cost = Number.isFinite(ticket.cost) ? ticket.cost : 0;
     const month = kstMonthKey(ticket.createdAt);
     const row = month
-      ? (monthlyMap.get(month) ?? { month, tickets: 0, spent: 0, won: 0 })
+      ? (monthlyMap.get(month) ?? { month, tickets: 0, spent: 0, won: 0, pendingSpent: 0, gradedTickets: 0 })
       : null;
     if (row && month) monthlyMap.set(month, row);
 
@@ -105,10 +109,12 @@ export function calculateLottoLedger(tickets: PurchaseTicket[], draws: Draw[]): 
       pendingTicketCount += 1;
       gamesPending += ticket.games.length;
       pendingSpent += cost;
+      if (row) row.pendingSpent += cost;
       continue;
     }
 
     gradedTicketCount += 1;
+    if (row) row.gradedTickets += 1;
     gamesGraded += ticket.games.length;
     let ticketWon = 0;
     for (const game of ticket.games) {

@@ -1,4 +1,5 @@
 import { ZONE_LABELS } from './postmortem';
+import { sharesTo100 } from './percent';
 import type { AdaptiveProfile, FailureTag, FeedbackLog, RoundDiagnosis } from './types';
 
 /**
@@ -178,9 +179,8 @@ export function computeAdaptiveProfile(logs: FeedbackInput[], options: Partial<A
   if (avoidBirthdayBias) {
     explain.push(`생일 번호 편중 낙첨이 반복되어 32 이상 번호를 최소 ${minHighNumbers}개 포함하도록 유도함`);
   }
-  explain.push(
-    `모드 신뢰 가중치 A ${Math.round(modeWeights.A * 100)}% · B ${Math.round(modeWeights.B * 100)}% · C ${Math.round(modeWeights.C * 100)}% (각 모드 최소 15% 탐험 보장)`,
-  );
+  const [shareA, shareB, shareC] = sharesTo100([modeWeights.A, modeWeights.B, modeWeights.C]);
+  explain.push(`모드 신뢰 가중치 A ${shareA}% · B ${shareB}% · C ${shareC}% (각 모드 최소 15% 탐험 보장)`);
 
   return {
     roundsUsed: n,
