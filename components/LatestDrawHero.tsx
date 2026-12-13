@@ -18,7 +18,7 @@ function Ball({ n, size = 'md' }: { n: number; size?: 'md' | 'bonus' }) {
   const palette = ballPalette(n);
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-full font-extrabold shadow-inner ${
+      className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-extrabold ring-1 ring-inset ring-white/25 shadow-[inset_0_-3px_5px_rgba(15,23,42,0.18),0_1px_2px_rgba(15,23,42,0.18),0_3px_8px_-2px_rgba(15,23,42,0.28)] ${
         size === 'bonus' ? 'ring-2 ring-slate-300 ring-offset-1' : ''
       } h-[min(2rem,9vw)] w-[min(2rem,9vw)] text-xs sm:h-11 sm:w-11 sm:text-base`}
       style={{ ...ballStyle(palette), color: palette.text }}
@@ -101,7 +101,7 @@ export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDraw
   return (
     <section
       aria-labelledby="latest-draw-title"
-      className="rounded-xl border border-slate-200 bg-white p-3 shadow-card sm:p-5"
+      className="rounded-2xl border border-slate-200/80 bg-gradient-to-b from-white to-slate-50/70 p-3 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.07)] sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="latest-draw-title" className="flex flex-wrap items-baseline gap-x-2 text-base font-extrabold text-slate-900 sm:text-lg">
@@ -109,7 +109,8 @@ export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDraw
           {summary.date && <span className="text-xs font-semibold text-slate-500">{summary.date}</span>}
         </h2>
         {countdownLabel && (
-          <span className="ml-auto inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 ring-1 ring-inset ring-amber-200">
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 ring-1 ring-inset ring-amber-200">
+            <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
             {countdownLabel}
           </span>
         )}
@@ -147,7 +148,7 @@ export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDraw
           onClick={() => setDetailsOpen((v) => !v)}
           aria-expanded={detailsOpen}
           aria-controls="latest-draw-details"
-          className="ml-auto inline-flex min-h-[32px] shrink-0 items-center rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="ml-auto inline-flex min-h-[32px] shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           {detailsOpen ? '접기 ▴' : '자세히 보기 ▾'}
         </button>

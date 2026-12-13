@@ -93,12 +93,17 @@ const MOBILE_TAB: Record<ScreenKey, { icon: string; short: string }> = {
   data: { icon: '🗂️', short: '데이터' },
 };
 
-/** 헤더 로고: 로또 공 모양의 간단한 마크 */
+/** 헤더 로고: 광택이 도는 로또 공 모양 마크 (Ball 과 같은 입체감) */
 function LogoMark() {
   return (
     <span
       aria-hidden="true"
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/10 bg-ball-y text-sm font-extrabold text-navy-900 shadow-inner sm:h-10 sm:w-10 sm:text-base"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-extrabold text-navy-900 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8),inset_0_-3px_6px_rgba(15,23,42,0.22),0_2px_6px_-1px_rgba(15,23,42,0.3)] sm:h-10 sm:w-10 sm:text-base"
+      style={{
+        backgroundColor: '#fbc400',
+        backgroundImage:
+          'radial-gradient(circle at 34% 26%, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.5) 16%, rgba(255,255,255,0) 46%), radial-gradient(circle at 70% 82%, rgba(15,23,42,0.26) 0%, rgba(15,23,42,0) 58%)',
+      }}
     >
       6
     </span>
@@ -149,62 +154,41 @@ export function AppShell() {
 
   return (
     <div className="mx-auto min-w-0 max-w-6xl overflow-x-hidden p-3 pb-40 md:pb-16 sm:p-6">
-      <header className="mb-3 rounded-xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-3 text-white shadow-card sm:mb-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:items-start sm:gap-4">
-          <div className="flex min-w-0 items-center gap-2 sm:items-start sm:gap-3">
+      <header className="mb-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.07)] backdrop-blur-md sm:mb-4 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setIntro('show')}
               aria-label="앱 소개 다시 보기"
               title="앱 소개 다시 보기"
-              className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full transition hover:opacity-90 active:scale-95 sm:min-h-[44px] sm:min-w-[44px]"
+              className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full transition hover:scale-105 active:scale-95 sm:min-h-[44px] sm:min-w-[44px]"
             >
               <LogoMark />
             </button>
             <div className="min-w-0">
-              <h1 className="text-base font-extrabold leading-tight tracking-tight sm:text-2xl">
+              <h1 className="text-base font-extrabold leading-tight tracking-tight text-navy-900 sm:text-xl">
                 Lotto Quant Lab
-                <span className="ml-2 hidden text-sm font-semibold text-blue-200 sm:inline sm:text-base">· 로또 데이터 분석 &amp; 자율 추천 시스템</span>
+                <span className="ml-2 hidden text-sm font-semibold text-slate-500 sm:inline">· 로또 데이터 분석 &amp; 자율 추천</span>
               </h1>
-              <p className="mt-1 hidden text-xs text-blue-100 sm:block sm:text-sm">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
+              <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs sm:gap-2 sm:text-sm">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setIntro('show')}
-              className="hidden min-h-[36px] items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/25 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:inline-flex"
+              className="hidden min-h-[36px] items-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:inline-flex sm:text-sm"
             >
               인트로 다시 보기
             </button>
-            {data.status === 'ready' && (
-              <span className="hidden items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/20 sm:inline-flex">
-                누적 데이터 1~{data.latestRound.toLocaleString('ko-KR')}회차
-              </span>
-            )}
-            {data.storeInfo && (
-              <span
-                className={`hidden items-center rounded-full px-3 py-1 font-semibold ring-1 ring-inset sm:inline-flex ${
-                  data.storeInfo.mode === 'supabase'
-                    ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
-                    : 'bg-amber-50 text-amber-900 ring-amber-200'
-                }`}
-              >
-                {data.storeInfo.label}
-              </span>
-            )}
-            {plan.isBetaFreeOpen && (
-              <span className="hidden items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-blue-100 ring-1 ring-inset ring-white/20 md:inline-flex">
-                베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
-              </span>
-            )}
             {/* 화면 조작 버튼 3개는 한 덩어리로 묶는다. 줄이 모자라면 일부만 떨어지지 않고 함께 다음 줄로 내려간다. */}
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => openManual()}
                 aria-label="사용 가이드 열기"
-                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
+                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
               >
                 <span aria-hidden="true" className="hidden sm:inline">📖</span>
                 가이드
@@ -213,6 +197,31 @@ export function AppShell() {
               <FeedbackButton />
             </div>
           </div>
+        </div>
+
+        {/* 상태 배지: 넓은 화면에서는 제목 아래 한 줄로 모아 헤더 높이를 늘리지 않는다. */}
+        <div className="mt-2 hidden flex-wrap items-center gap-1.5 text-xs sm:gap-2 sm:text-sm sm:flex">
+          {data.status === 'ready' && (
+            <span className="hidden items-center rounded-full bg-slate-100 px-3 py-1 font-semibold text-slate-600 ring-1 ring-inset ring-slate-200 sm:inline-flex">
+              누적 데이터 1~{data.latestRound.toLocaleString('ko-KR')}회차
+            </span>
+          )}
+          {data.storeInfo && (
+            <span
+              className={`hidden items-center rounded-full px-3 py-1 font-semibold ring-1 ring-inset sm:inline-flex ${
+                data.storeInfo.mode === 'supabase'
+                  ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                  : 'bg-amber-50 text-amber-900 ring-amber-200'
+              }`}
+            >
+              {data.storeInfo.label}
+            </span>
+          )}
+          {plan.isBetaFreeOpen && (
+            <span className="hidden items-center rounded-full bg-blue-50 px-3 py-1 font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 md:inline-flex">
+              베타 테스트 기간 · Pro 분석 기능 전체 무료 개방 중
+            </span>
+          )}
         </div>
       </header>
       <IosStorageNotice onOpenInstallGuide={() => openManual('faq')} />
@@ -275,7 +284,11 @@ export function AppShell() {
             </div>
           )}
 
-          <nav className="hidden gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-card md:flex" role="tablist" aria-label="주요 화면">
+          <nav
+            className="hidden gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/80 p-1.5 shadow-card backdrop-blur-md md:flex"
+            role="tablist"
+            aria-label="주요 화면"
+          >
             {TABS.map((t) => (
               <button
                 key={t.key}
@@ -283,8 +296,10 @@ export function AppShell() {
                 role="tab"
                 aria-selected={tab === t.key}
                 onClick={() => setTab(t.key)}
-                className={`shrink-0 rounded-lg px-3 py-2 text-sm font-semibold transition sm:px-4 ${
-                  tab === t.key ? 'bg-navy-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                className={`shrink-0 rounded-xl px-3 py-2 text-sm font-semibold transition sm:px-4 ${
+                  tab === t.key
+                    ? 'bg-navy-800 text-white shadow-sm shadow-navy-900/20'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 {t.label}
@@ -327,7 +342,7 @@ export function AppShell() {
       {intro === 'hide' && data.status === 'ready' && (
         <nav
           aria-label="하단 주요 메뉴"
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-1px_0_rgba(15,23,42,0.04),0_-8px_24px_-12px_rgba(15,23,42,0.2)] backdrop-blur-md md:hidden"
         >
           <div className="mx-auto grid max-w-md grid-cols-6">
             {TABS.map((t) => {
@@ -338,14 +353,20 @@ export function AppShell() {
                   type="button"
                   onClick={() => navigate(t.key)}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-xs font-semibold leading-none transition ${
-                    active ? 'text-blue-700' : 'text-slate-600'
-                  }`}
+                  className="flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-xs font-semibold leading-none"
                 >
-                  <span aria-hidden="true" className="text-lg leading-none">
+                  {/* 선택된 탭은 아이콘 뒤 알약(pill)으로 표시한다. 320px 큰 글씨에서도 잘리지 않도록 아이콘 폭에만 맞춘다. */}
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-7 w-9 items-center justify-center rounded-full text-lg leading-none transition ${
+                      active ? 'bg-blue-100' : ''
+                    }`}
+                  >
                     {MOBILE_TAB[t.key].icon}
                   </span>
-                  <span className="whitespace-nowrap">{MOBILE_TAB[t.key].short}</span>
+                  <span className={`whitespace-nowrap transition ${active ? 'text-blue-700' : 'text-slate-500'}`}>
+                    {MOBILE_TAB[t.key].short}
+                  </span>
                 </button>
               );
             })}

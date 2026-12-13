@@ -23,7 +23,8 @@ export function BudgetPicker({
   return (
     <div className="space-y-2">
       <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-800">
-        예산 선택 (5,000원 단위)
+        예산
+        <span className="text-xs font-medium text-slate-500">5,000원 단위</span>
         {maxKrw > BUDGET_MIN_KRW && <ProTag unlocked={multiSlipOpen} />}
       </p>
       {/* 금액은 만 단위 축약(5천) 대신 실제 숫자 그대로 보여 준다. 360px 큰 글씨 모드에서
@@ -37,16 +38,19 @@ export function BudgetPicker({
             disabled={b > maxKrw}
             title={b > maxKrw ? '현재 요금제에서 사용할 수 없는 예산입니다 (Pro 전용)' : undefined}
             onClick={() => onChange(b)}
-            className={`rounded-lg border px-0.5 py-2 text-xs font-semibold whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              value === b ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'
+            className={`rounded-xl border px-0.5 py-2 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
+              value === b
+                ? 'border-transparent bg-gradient-to-b from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-700'
             }`}
           >
             {b.toLocaleString('ko-KR')}원
           </button>
         ))}
       </div>
-      <p className="text-sm text-slate-700">
-        총 <strong>{layout.totalGames}게임</strong> · 영수증 <strong>{layout.slips}장</strong> (5게임/장, A~E)
+      <p className="text-xs text-slate-500">
+        총 <strong className="text-sm text-slate-800">{layout.totalGames}게임</strong> · 영수증{' '}
+        <strong className="text-sm text-slate-800">{layout.slips}장</strong> (한 장 5게임)
       </p>
     </div>
   );

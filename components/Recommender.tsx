@@ -47,7 +47,7 @@ import { SpaceExplorerBar } from './SpaceExplorerBar';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
-import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, ProTag, SectionHeader, useToast } from './ui';
+import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, ProTag, useToast } from './ui';
 import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
 import { SlipShareModal, type SlipShareSource } from './SlipShareModal';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
@@ -741,15 +741,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
 
   return (
     <div className="space-y-4">
-      <SectionHeader
-        title="추천 받기"
-        description="예산을 고르면 자동 분석으로 번호 세트를 만들고, 구매 등록과 저장·공유까지 이어서 할 수 있습니다."
-      />
-
-      {plan && <AutoReport plan={plan} profileRounds={profile?.roundsUsed ?? 0} />}
-
-      {/* 1. 예산 · 자동 추천 */}
-      <Card title={engine === 'auto' ? '1. 자율 분석 추천 (자동)' : '1. 수동 설정 적용 중'}>
+      {/* 1. 예산 · 추천: 첫 화면에서 금액을 고르고 바로 추천을 받는다. 분석 리포트는 그 아래에 둔다. */}
+      <Card
+        title={engine === 'auto' ? '자동 추천' : '수동 설정 모드'}
+        action={<Badge tone="blue">{target}회 대상</Badge>}
+      >
         <div className="space-y-4">
           <BudgetPicker
             value={budgetKrw}
@@ -758,7 +754,47 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             multiSlipOpen={multiSlipOpen}
           />
           {budgetError && <ErrorText>{budgetError}</ErrorText>}
+          {conflicts.length > 0 && (
+            <div className="space-y-1">
+              {conflicts.map((c) => (
+                <ErrorText key={c}>{c}</ErrorText>
+              ))}
+            </div>
+          )}
 
+          <div className="flex flex-wrap items-center gap-2">
+            {engine === 'auto' ? (
+              <Button
+                variant="primary"
+                disabled={runDisabled}
+                onClick={() => onGenerate('auto')}
+                className="min-h-[52px] w-full px-6 text-base sm:w-auto"
+              >
+                {busy ? '생성 중…' : '자동 분석 추천받기'}
+              </Button>
+            ) : (
+              <Button onClick={returnToAuto} disabled={busy || !plan} className="min-h-[52px] w-full px-6 text-base sm:w-auto">
+                시스템 자동 분석으로 복귀
+              </Button>
+            )}
+            {results && engine === 'auto' && (
+              <Button onClick={rerollAuto} disabled={busy} className="min-h-[48px] flex-1 sm:flex-none">
+                다시 뽑기
+              </Button>
+            )}
+            <Button onClick={() => setPicker({ kind: 'add' })} disabled={busy} className="min-h-[48px] flex-1 sm:flex-none">
+              + 내 번호
+            </Button>
+          </div>
+          {runError && <ErrorText>{runError}</ErrorText>}
+        </div>
+      </Card>
+
+      {plan && <AutoReport plan={plan} profileRounds={profile?.roundsUsed ?? 0} />}
+
+      {/* 2. 조건 설정 (선택) */}
+      <Card title="조건 설정" action={<Badge tone="slate">선택</Badge>}>
+        <div className="space-y-4">
           <PresetBar
             draws={draws}
             fixed={fixed}
@@ -803,14 +839,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               />
             </Section>
           </div>
-          {conflicts.length > 0 && (
-            <div className="space-y-1">
-              {conflicts.map((c) => (
-                <ErrorText key={c}>{c}</ErrorText>
-              ))}
-            </div>
-          )}
-
           <SpaceExplorerBar estimate={spaceEstimate} />
 
           <label className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800">
@@ -818,31 +846,10 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             당첨금 희석 회피 우선 (Anti-Crowd {ANTI_CROWD_MIN}점 이상만 추천)
             <span className="text-xs font-normal text-slate-500">대중이 많이 고르는 패턴을 자동으로 피합니다</span>
           </label>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {engine === 'auto' ? (
-              <Button variant="primary" disabled={runDisabled} onClick={() => onGenerate('auto')} className="px-5 py-3 text-base">
-                {busy ? '생성 중…' : `${won(budgetKrw)} (${layout.slips}장 · ${layout.totalGames}게임) 자동 분석 추천받기`}
-              </Button>
-            ) : (
-              <Button onClick={returnToAuto} disabled={busy || !plan} className="px-5 py-3 text-base">
-                시스템 자동 분석으로 복귀
-              </Button>
-            )}
-            {results && engine === 'auto' && (
-              <Button onClick={rerollAuto} disabled={busy}>
-                다른 조합 다시 뽑기
-              </Button>
-            )}
-            <Button onClick={() => setPicker({ kind: 'add' })} disabled={busy}>
-              + 내 번호 직접 추가
-            </Button>
-          </div>
-          {runError && <ErrorText>{runError}</ErrorText>}
         </div>
       </Card>
 
-      {/* 2. 고급 설정 (수동, 접힘) */}
+      {/* 3. 고급 설정 (수동, 접힘) */}
       <details className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <summary className="cursor-pointer text-sm font-bold text-slate-800">고급 설정: 전략·가중치 직접 조정 (전문가용)</summary>
         <div className="mt-4 space-y-4">
@@ -988,7 +995,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
 
       {results && <div className="h-28 md:hidden" aria-hidden="true" />}
       {results && (
-        <div className="fixed inset-x-0 bottom-[calc(56px_+_env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden">
+        <div className="fixed inset-x-0 bottom-[calc(56px_+_env(safe-area-inset-bottom))] z-30 border-t border-slate-200/80 bg-white/95 p-2 shadow-[0_-1px_0_rgba(15,23,42,0.04),0_-8px_24px_-12px_rgba(15,23,42,0.2)] backdrop-blur-md md:hidden">
           <div className="mx-auto flex max-w-md gap-2">
             <Button
               variant="primary"
@@ -1068,7 +1075,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
           title={`추천 결과 · ${target}회 대상 · ${(results ?? []).length}게임 · ${slips.length}장`}
           action={
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => setPicker({ kind: 'add' })}>+ 내 번호 추가</Button>
+              <Button onClick={() => setPicker({ kind: 'add' })}>+ 내 번호</Button>
               <Button onClick={deleteAllSlips} disabled={!results}>전체 삭제</Button>
               <span className="inline-flex items-center gap-1.5">
                 <Button
