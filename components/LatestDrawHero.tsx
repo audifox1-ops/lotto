@@ -1,4 +1,6 @@
-import { useMemo } from 'react';
+'use client';
+
+import { useMemo, useState } from 'react';
 import type { Draw } from '@/lib/lotto/types';
 import { buildLatestDrawSummary, formatKrwShort, WIN_TYPE_LABEL, type WinTypeKey } from '@/lib/lotto/latestDrawSummary';
 import { ballPalette, ballStyle } from '@/lib/lotto/intro';
@@ -18,7 +20,7 @@ function Ball({ n, size = 'md' }: { n: number; size?: 'md' | 'bonus' }) {
     <span
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-extrabold shadow-inner ${
         size === 'bonus' ? 'ring-2 ring-slate-300 ring-offset-1' : ''
-      } h-9 w-9 text-sm sm:h-11 sm:w-11 sm:text-base`}
+      } h-8 w-8 text-xs sm:h-11 sm:w-11 sm:text-base`}
       style={{ ...ballStyle(palette), color: palette.text }}
     >
       {n}
@@ -28,9 +30,9 @@ function Ball({ n, size = 'md' }: { n: number; size?: 'md' | 'bonus' }) {
 
 function Metric({ label, value, lines }: { label: string; value: string; lines: string[] }) {
   return (
-    <div className="min-w-0 rounded-xl bg-slate-50 p-3">
+    <div className="min-w-0 rounded-xl bg-slate-50 p-2.5 sm:p-3">
       <p className="text-xs font-semibold text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-base font-extrabold text-slate-900 sm:text-lg">{value}</p>
+      <p className="mt-1 break-words text-sm font-extrabold text-slate-900 sm:text-lg">{value}</p>
       {lines.map((line) => (
         <p key={line} className="mt-0.5 break-words text-xs text-slate-600">
           {line}
@@ -60,9 +62,15 @@ function badgeText(countdown: SalesCountdown | null, latestRound: number, latest
   return `제 ${(latestRound + 1).toLocaleString('ko-KR')}회 · ${countdown.label}`;
 }
 
-/** 입장 직후 메인 상단의 최신 회차 당첨 요약 카드. */
+/**
+ * 입장 직후 메인 상단의 최신 회차 당첨 요약 카드.
+ *
+ * 모바일 첫 화면에서 다른 내용을 밀어내지 않도록 기본은 "제목 · 카운트다운 · 공 7개 · 한 줄 요약"만 보여 주고,
+ * 정확한 당첨금·세후 추정·총 판매액·자동/수동/반자동 비율 막대는 [자세히 보기]를 눌렀을 때만 펼친다.
+ */
 export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDrawHeroProps) {
   const summary = useMemo(() => buildLatestDrawSummary(draws), [draws]);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   if (!summary) return null;
   const countdownLabel = badgeText(countdown, summary.round, summary.date);
 
@@ -80,83 +88,129 @@ export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDraw
   const winnersLines: string[] = [];
   if (summary.totalSales !== null) winnersLines.push(`총 판매액 ${formatKrwShort(summary.totalSales)}`);
 
+  // 한 줄 요약: 1등 당첨금 · 인원 (+ 자동/수동/반자동 건수)
+  const grossText = firstPrizeGross !== null ? `약 ${formatKrwShort(firstPrizeGross)}` : '미집계';
+  const winnersText = summary.firstWinners !== null ? `${summary.firstWinners.toLocaleString('ko-KR')}명` : '미집계';
+  const winTypeSummary = summary.hasWinTypeBreakdown
+    ? summary.winTypes
+        .filter((t) => t.key !== 'semi' || t.count > 0)
+        .map((t) => `${t.label} ${t.count.toLocaleString('ko-KR')}`)
+        .join(' / ')
+    : null;
+
   return (
-    <section aria-labelledby="latest-draw-title" className="rounded-xl border border-slate-200 bg-white p-4 shadow-card sm:p-5">
+    <section
+      aria-labelledby="latest-draw-title"
+      className="rounded-xl border border-slate-200 bg-white p-3 shadow-card sm:p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="latest-draw-title" className="flex flex-wrap items-baseline gap-x-2 text-base font-extrabold text-slate-900 sm:text-lg">
           제 {summary.round.toLocaleString('ko-KR')}회 당첨 결과
           {summary.date && <span className="text-xs font-semibold text-slate-500">{summary.date}</span>}
         </h2>
         {countdownLabel && (
-          <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 ring-1 ring-inset ring-amber-200">
+          <span className="ml-auto inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 ring-1 ring-inset ring-amber-200">
             {countdownLabel}
           </span>
         )}
       </div>
 
-      <div className="mt-3 flex items-center justify-center gap-1 sm:gap-2" aria-label={`당첨번호 ${summary.numbers.join(', ')} 보너스 ${summary.bonus}`}>
+      <div className="mt-2.5 flex items-center justify-center gap-1 sm:mt-3 sm:gap-2" aria-label={`당첨번호 ${summary.numbers.join(', ')} 보너스 ${summary.bonus}`}>
         {summary.numbers.map((n) => (
           <Ball key={n} n={n} />
         ))}
-        <span aria-hidden="true" className="px-0.5 text-lg font-bold text-slate-400">
+        <span aria-hidden="true" className="px-0.5 text-base font-bold text-slate-400 sm:text-lg">
           +
         </span>
         <Ball n={summary.bonus} size="bonus" />
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3">
-        <Metric
-          label="1등 1인당 당첨금"
-          value={firstPrizeGross !== null ? `약 ${formatKrwShort(firstPrizeGross)}` : '미집계'}
-          lines={prizeLines}
-        />
-        <Metric
-          label="1등 당첨 인원"
-          value={summary.firstWinners !== null ? `${summary.firstWinners.toLocaleString('ko-KR')}명` : '미집계'}
-          lines={winnersLines}
-        />
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 sm:mt-3">
+        <p className="min-w-0 text-sm text-slate-600">
+          <span className="font-semibold text-slate-700">1등</span>{' '}
+          <span className="font-extrabold text-slate-900">{grossText}</span>
+          <span aria-hidden="true" className="px-1 text-slate-300">
+            ·
+          </span>
+          <span className="font-extrabold text-slate-900">{winnersText}</span>
+          {winTypeSummary && (
+            <>
+              <span aria-hidden="true" className="px-1 text-slate-300">
+                ·
+              </span>
+              <span className="text-xs font-semibold text-slate-500">{winTypeSummary}</span>
+            </>
+          )}
+        </p>
+        <button
+          type="button"
+          onClick={() => setDetailsOpen((v) => !v)}
+          aria-expanded={detailsOpen}
+          aria-controls="latest-draw-details"
+          className="ml-auto inline-flex min-h-[32px] shrink-0 items-center rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          {detailsOpen ? '접기 ▴' : '자세히 보기 ▾'}
+        </button>
       </div>
 
-      <div className="mt-4 space-y-2">
-        <p className="text-sm font-bold text-slate-800">1등 배출 방식</p>
-        {summary.hasWinTypeBreakdown ? (
-          <>
-            <div
-              role="img"
-              aria-label={summary.winTypes.map((t) => `${t.label} ${t.percent.toFixed(1)}%`).join(', ')}
-              className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200"
-            >
-              {summary.winTypes
-                .filter((t) => t.count > 0)
-                .map((t) => (
-                  <div key={t.key} className={SEGMENT_CLASS[t.key]} style={{ width: `${t.percent}%` }} />
-                ))}
-            </div>
-            <p className="text-xs font-semibold text-slate-700">
-              {summary.winTypes.map((t) => `${t.label} ${t.count.toLocaleString('ko-KR')}명 (${t.percent.toFixed(1)}%)`).join(' · ')}
-            </p>
-          </>
-        ) : winTypeChecking ? (
-          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3" role="status" aria-live="polite">
-            <div className="h-3 w-full animate-pulse rounded-full bg-slate-200" />
-            <p className="text-xs font-semibold text-slate-600">자동·수동 집계 확인 중...</p>
-          </div>
-        ) : (
-          <div className="space-y-1 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
-            <p className="text-xs font-semibold text-slate-700">동행복권 자동·수동 집계 반영 대기 중</p>
-            {summary.historicalAverage && (
-              <p className="text-xs text-slate-600">
-                역대 평균 {WIN_TYPE_LABEL.auto} {summary.historicalAverage.autoPercent.toFixed(1)}% · {WIN_TYPE_LABEL.manual}{' '}
-                {summary.historicalAverage.manualPercent.toFixed(1)}% ({summary.historicalAverage.rounds}회 집계)
+      <div
+        id="latest-draw-details"
+        className={detailsOpen ? 'mt-3 space-y-3 border-t border-slate-100 pt-3' : 'hidden'}
+      >
+        <div className="grid grid-cols-2 gap-2 sm:gap-3">
+          <Metric
+            label="1등 1인당 당첨금"
+            value={firstPrizeGross !== null ? `약 ${formatKrwShort(firstPrizeGross)}` : '미집계'}
+            lines={prizeLines}
+          />
+          <Metric
+            label="1등 당첨 인원"
+            value={summary.firstWinners !== null ? `${summary.firstWinners.toLocaleString('ko-KR')}명` : '미집계'}
+            lines={winnersLines}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-sm font-bold text-slate-800">1등 배출 방식</p>
+          {summary.hasWinTypeBreakdown ? (
+            <>
+              <div
+                role="img"
+                aria-label={summary.winTypes.map((t) => `${t.label} ${t.percent.toFixed(1)}%`).join(', ')}
+                className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200"
+              >
+                {summary.winTypes
+                  .filter((t) => t.count > 0)
+                  .map((t) => (
+                    <div key={t.key} className={SEGMENT_CLASS[t.key]} style={{ width: `${t.percent}%` }} />
+                  ))}
+              </div>
+              <p className="text-xs font-semibold text-slate-700">
+                {summary.winTypes.map((t) => `${t.label} ${t.count.toLocaleString('ko-KR')}명 (${t.percent.toFixed(1)}%)`).join(' · ')}
               </p>
-            )}
-          </div>
-        )}
-      </div>
+            </>
+          ) : winTypeChecking ? (
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3" role="status" aria-live="polite">
+              <div className="h-3 w-full animate-pulse rounded-full bg-slate-200" />
+              <p className="text-xs font-semibold text-slate-600">자동·수동 집계 확인 중...</p>
+            </div>
+          ) : (
+            <div className="space-y-1 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
+              <p className="text-xs font-semibold text-slate-700">동행복권 자동·수동 집계 반영 대기 중</p>
+              {summary.historicalAverage && (
+                <p className="text-xs text-slate-600">
+                  역대 평균 {WIN_TYPE_LABEL.auto} {summary.historicalAverage.autoPercent.toFixed(1)}% · {WIN_TYPE_LABEL.manual}{' '}
+                  {summary.historicalAverage.manualPercent.toFixed(1)}% ({summary.historicalAverage.rounds}회 집계)
+                </p>
+              )}
+            </div>
+          )}
+        </div>
 
-      <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
-        세후 금액은 단순 모델(200만 원 초과분에 22%·3억 원 초과분 33%, 구입금 1,000원 차감)로 계산한 참고 추정치이며 실제 원천징수와 다를 수 있습니다.
-      </p>
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          세후 금액은 단순 모델(200만 원 초과분에 22%·3억 원 초과분 33%, 구입금 1,000원 차감)로 계산한 참고 추정치이며 실제 원천징수와 다를 수 있습니다.
+        </p>
+      </div>
     </section>
   );
 }

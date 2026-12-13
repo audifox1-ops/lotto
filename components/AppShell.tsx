@@ -97,7 +97,7 @@ function LogoMark() {
   return (
     <span
       aria-hidden="true"
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10 bg-ball-y text-base font-extrabold text-navy-900 shadow-inner"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/10 bg-ball-y text-sm font-extrabold text-navy-900 shadow-inner sm:h-10 sm:w-10 sm:text-base"
     >
       6
     </span>
@@ -148,31 +148,31 @@ export function AppShell() {
 
   return (
     <div className="mx-auto min-w-0 max-w-6xl overflow-x-hidden p-3 pb-40 md:pb-16 sm:p-6">
-      <header className="mb-4 rounded-xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-5 text-white shadow-card sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3">
+      <header className="mb-3 rounded-xl bg-gradient-to-r from-navy-900 via-navy-800 to-navy-700 p-3 text-white shadow-card sm:mb-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:items-start sm:gap-4">
+          <div className="flex min-w-0 items-center gap-2 sm:items-start sm:gap-3">
             <button
               type="button"
               onClick={() => setIntro('show')}
               aria-label="앱 소개 다시 보기"
               title="앱 소개 다시 보기"
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition hover:opacity-90 active:scale-95"
+              className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full transition hover:opacity-90 active:scale-95 sm:min-h-[44px] sm:min-w-[44px]"
             >
               <LogoMark />
             </button>
             <div className="min-w-0">
-              <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
+              <h1 className="text-base font-extrabold leading-tight tracking-tight sm:text-2xl">
                 Lotto Quant Lab
                 <span className="ml-2 hidden text-sm font-semibold text-blue-200 sm:inline sm:text-base">· 로또 데이터 분석 &amp; 자율 추천 시스템</span>
               </h1>
               <p className="mt-1 hidden text-xs text-blue-100 sm:block sm:text-sm">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs sm:gap-2 sm:text-sm">
             <button
               type="button"
               onClick={() => setIntro('show')}
-              className="inline-flex min-h-[36px] items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/25 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="hidden min-h-[36px] items-center rounded-full bg-white/10 px-3 py-1 font-semibold text-white ring-1 ring-inset ring-white/25 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:inline-flex"
             >
               인트로 다시 보기
             </button>
@@ -201,9 +201,9 @@ export function AppShell() {
               type="button"
               onClick={() => openManual()}
               aria-label="사용 가이드 열기"
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50"
+              className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
             >
-              <span aria-hidden="true">📖</span>
+              <span aria-hidden="true" className="hidden sm:inline">📖</span>
               가이드
             </button>
             <FeedbackButton />
@@ -242,7 +242,10 @@ export function AppShell() {
 
       {intro === 'hide' && data.status === 'ready' && (
         <div className="space-y-4">
-          <LatestDrawHero draws={data.draws} countdown={countdown} winTypeChecking={data.isEnrichingLatestWinType} />
+          {/* 최신 회차 요약은 추천 탭에서만 보여 준다. 다른 탭은 누르자마자 해당 내용이 화면 맨 위에 온다. */}
+          {tab === 'reco' && (
+            <LatestDrawHero draws={data.draws} countdown={countdown} winTypeChecking={data.isEnrichingLatestWinType} />
+          )}
           <AutoGradeBanner onOpenFeedback={() => navigate('feedback')} />
           <SharedBanner
             onDiagnose={() => {
