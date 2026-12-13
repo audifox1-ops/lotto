@@ -18,6 +18,7 @@ import { AutoGradeBanner } from './AutoGradeBanner';
 import { LatestDrawHero } from './LatestDrawHero';
 import { UserManual, type ManualChapterKey } from './UserManual';
 import { IosStorageNotice } from './IosStorageNotice';
+import { FontScaleToggle } from './FontScaleToggle';
 import { FeedbackButton } from './FeedbackButton';
 import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
@@ -206,6 +207,7 @@ export function AppShell() {
               <span aria-hidden="true" className="hidden sm:inline">📖</span>
               가이드
             </button>
+            <FontScaleToggle />
             <FeedbackButton />
           </div>
         </div>
@@ -301,7 +303,7 @@ export function AppShell() {
           <TrustBadge kind="independent">매 회차 독립시행 기준</TrustBadge>
           <TrustBadge kind="fresh">데이터는 이 기기에 저장</TrustBadge>
         </div>
-        <p className="whitespace-normal break-keep text-xs leading-relaxed text-slate-500">
+        <p className="whitespace-normal break-keep text-xs leading-relaxed text-slate-600">
           본 서비스는 역대 당첨 데이터의 통계적 패턴을 시각화하고 번호 선택 편향을 분석하는 도구이며, 로또는 매 회차 독립시행이므로 특정 조합의 당첨을 보장하지 않습니다.
           과거 통계는 당첨 확률을 높이지 않습니다. 분석 결과는 오락·참고 목적으로만 사용해 주시고, 구매 금액은 여유 있는 범위에서 정하세요. 공식 당첨 결과는 동행복권 사이트에서 확인할 수 있습니다.
           현재 베타 버전이며 데이터는 이 기기의 브라우저에 저장됩니다. 중요한 기록은 데이터 관리 탭에서 전체 백업을 받아 두세요.
@@ -333,8 +335,8 @@ export function AppShell() {
                   type="button"
                   onClick={() => navigate(t.key)}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-[11px] font-semibold leading-none transition ${
-                    active ? 'text-blue-700' : 'text-slate-500'
+                  className={`flex min-h-[56px] touch-manipulation flex-col items-center justify-center gap-0.5 text-xs font-semibold leading-none transition ${
+                    active ? 'text-blue-700' : 'text-slate-600'
                   }`}
                 >
                   <span aria-hidden="true" className="text-lg leading-none">

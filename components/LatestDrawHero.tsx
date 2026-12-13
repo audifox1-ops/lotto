@@ -20,7 +20,7 @@ function Ball({ n, size = 'md' }: { n: number; size?: 'md' | 'bonus' }) {
     <span
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-extrabold shadow-inner ${
         size === 'bonus' ? 'ring-2 ring-slate-300 ring-offset-1' : ''
-      } h-8 w-8 text-xs sm:h-11 sm:w-11 sm:text-base`}
+      } h-[min(2rem,9vw)] w-[min(2rem,9vw)] text-xs sm:h-11 sm:w-11 sm:text-base`}
       style={{ ...ballStyle(palette), color: palette.text }}
     >
       {n}
@@ -207,7 +207,7 @@ export function LatestDrawHero({ draws, countdown, winTypeChecking }: LatestDraw
           )}
         </div>
 
-        <p className="text-[11px] leading-relaxed text-slate-500">
+        <p className="text-xs leading-relaxed text-slate-600">
           세후 금액은 단순 모델(200만 원 초과분에 22%·3억 원 초과분 33%, 구입금 1,000원 차감)로 계산한 참고 추정치이며 실제 원천징수와 다를 수 있습니다.
         </p>
       </div>

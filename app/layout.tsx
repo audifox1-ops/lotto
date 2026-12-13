@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { Analytics } from '@vercel/analytics/next';
+import { earlyFontScaleScript } from '@/lib/lotto/fontScale';
 import './globals.css';
 
 /** 서비스 이름 (헤더·매니페스트와 같은 표기) */
@@ -68,9 +69,12 @@ const PRETENDARD_CSS = 'https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/s
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="ko">
+    // 인라인 스크립트가 React 가 화면을 그리기 전에 html 에 클래스를 붙이므로, 서버 html 과 속성이 달라도 경고하지 않게 한다.
+    <html lang="ko" suppressHydrationWarning>
       <head>
         <link rel="stylesheet" href={PRETENDARD_CSS} />
+        {/* 저장된 큰 글씨 모드를 첫 페인트 전에 적용한다 (깜빡임 없이 바로 큰 글씨로 열린다). */}
+        <script dangerouslySetInnerHTML={{ __html: earlyFontScaleScript() }} />
       </head>
       <body className="min-h-screen bg-slate-50 font-sans text-slate-800 antialiased">
         {children}

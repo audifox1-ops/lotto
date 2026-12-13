@@ -186,7 +186,7 @@ export function IntroSplash({ latestRound, dataReady, latestNumbers, isBetaFreeO
       </main>
 
       <footer className="relative z-10 flex flex-col items-center gap-1 px-6 pb-3 pt-2">
-        <p className="text-[11px] leading-relaxed text-slate-500 break-keep">
+        <p className="text-xs leading-relaxed text-slate-400 break-keep">
           본 앱은 당첨을 보장하지 않습니다. 모든 조합의 1등 확률은 1/8,145,060으로 같습니다.
         </p>
       </footer>

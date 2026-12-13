@@ -2,8 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ------------------------------------------------------------ 기본 글자 크기 (가독성)
+
+   Tailwind 의 글자·여백·버튼·로또 공 크기는 모두 rem 단위이므로, 루트(html) 글자 크기 하나로 앱 전체가
+   같은 비율로 커지고 작아진다. 브라우저 기본값(16px) 기준 106.25% = 17px 을 기본으로 쓴다.
+   px 대신 % 를 쓰는 이유: 브라우저·운영체제에서 기본 글자 크기를 키워 둔 사용자의 설정까지 존중한다. */
 html {
+  font-size: 106.25%; /* 17px (브라우저 기본 16px 기준) */
   -webkit-text-size-adjust: 100%;
+}
+
+/* 큰 글씨 모드: 125% = 20px. 기본보다 약 18% 커진다.
+   헤더의 [큰글씨] 버튼이 html 에 font-large 클래스를 붙이고, 저장값은 첫 페인트 전에 layout.tsx 가 적용한다. */
+html.font-large {
+  font-size: 125%;
 }
 
 /* 모든 숫자(회차·번호·금액·확률·점수)는 자릿수가 흔들리지 않도록 고정폭 숫자를 기본으로 쓴다. */
@@ -44,12 +56,13 @@ label,
   touch-action: manipulation;
 }
 
-/* 모바일 입력 창은 16px 미만이면 iOS 가 자동으로 확대하므로 최소 16px 로 맞춘다. */
+/* 모바일 입력 창은 16px 미만이면 iOS 가 자동으로 확대하므로 최소 16px 로 맞춘다.
+   큰 글씨 모드에서는 1rem(20px)까지 함께 커진다. */
 @media (max-width: 767px) {
   input,
   select,
   textarea {
-    font-size: 16px;
+    font-size: max(16px, 1rem);
   }
 }
 
