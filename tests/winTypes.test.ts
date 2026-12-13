@@ -18,7 +18,7 @@ import {
 /** 실제 동행복권 응답을 그대로 저장한 스냅샷 (2026-12-11 확인) */
 const SNAP_1253 = JSON.parse(readFileSync(new URL('./fixtures/lt645-1253.json', import.meta.url), 'utf8'));
 const SNAP_1 = JSON.parse(readFileSync(new URL('./fixtures/lt645-1.json', import.meta.url), 'utf8'));
-const SNAP_UNDRAWN = JSON.parse(readFileSync(new URL('./fixtures/lt645-1254-undrawn.json', import.meta.url), 'utf8'));
+const SNAP_UNDRAWN = JSON.parse(readFileSync(new URL('./fixtures/lt645-1255-undrawn.json', import.meta.url), 'utf8'));
 
 const jsonResponse = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json;charset=UTF-8' } });
@@ -66,7 +66,7 @@ describe('lt645 응답 스냅샷 (1253회차, 실제 응답)', () => {
   });
 
   it('추첨 전 회차는 list 가 비어 있어 not_drawn 이다', () => {
-    expect(parseLt645Payload(SNAP_UNDRAWN, 1254)).toEqual({ kind: 'not_drawn' });
+    expect(parseLt645Payload(SNAP_UNDRAWN, 1255)).toEqual({ kind: 'not_drawn' });
   });
 
   it('요청한 회차와 응답 회차가 다르면 오류로 본다', () => {
@@ -111,7 +111,7 @@ describe('가져오기 결과 분류 (fetchLt645Round)', () => {
   });
 
   it('추첨 전 회차는 not_drawn', async () => {
-    const r = await fetchLt645Round(1254, { fetchImpl: (async () => jsonResponse(SNAP_UNDRAWN)) as unknown as typeof fetch });
+    const r = await fetchLt645Round(1255, { fetchImpl: (async () => jsonResponse(SNAP_UNDRAWN)) as unknown as typeof fetch });
     expect(r.kind).toBe('not_drawn');
   });
 
@@ -174,7 +174,7 @@ describe('배출 방식 가져오기 (호환 함수)', () => {
 describe('재시도 정책', () => {
   it('추첨 전 회차는 재시도하지 않는다', async () => {
     const f = countingFetch(() => jsonResponse(SNAP_UNDRAWN));
-    const r = await fetchWithRetry(1254, { retries: 2, delayMs: 0, fetchImpl: f.impl });
+    const r = await fetchWithRetry(1255, { retries: 2, delayMs: 0, fetchImpl: f.impl });
     expect(r.kind).toBe('not_drawn');
     expect(f.calls()).toBe(1);
   });
