@@ -107,8 +107,8 @@ describe('온보딩·매뉴얼 구조', () => {
     expect(REAL_WORLD_STEPS.map((s) => s.label)).toEqual(['①', '②', '③', '④']);
   });
 
-  it('5대 핵심 화면 키는 탭 키 다섯 개와 정확히 일치한다', () => {
-    expect(SCREEN_GUIDE.map((s) => s.key).sort()).toEqual(['dash', 'data', 'feedback', 'lab', 'reco']);
+  it('6대 핵심 화면 키는 탭 키 여섯 개와 정확히 일치한다', () => {
+    expect(SCREEN_GUIDE.map((s) => s.key).sort()).toEqual(['dash', 'data', 'feedback', 'lab', 'reco', 'stores']);
     for (const s of SCREEN_GUIDE) {
       expect(s.name.length).toBeGreaterThan(0);
       expect(s.purpose.length).toBeGreaterThan(0);

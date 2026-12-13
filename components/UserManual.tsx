@@ -21,7 +21,7 @@ type ChapterKey = ManualChapterKey;
 
 const CHAPTERS: { key: ChapterKey; label: string }[] = [
   { key: 'start', label: '1. 3분 따라하기' },
-  { key: 'screens', label: '2. 5대 핵심 화면' },
+  { key: 'screens', label: '2. 6대 핵심 화면' },
   { key: 'glossary', label: '3. 쉬운 용어 사전' },
   { key: 'faq', label: '4. 데이터 보관 & FAQ' },
 ];
@@ -127,7 +127,7 @@ export function UserManual({ open, onClose, onNavigate, initialChapter }: UserMa
           {chapter === 'screens' && (
             <>
             <p className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">
-              휴대폰에서는 화면 아래 메뉴(추천 · 통계 · 복기 · 검증 · 데이터)로 다섯 화면을 오갑니다. 컴퓨터에서는 화면 위쪽 탭을 씁니다.
+              휴대폰에서는 화면 아래 메뉴(추천 · 통계 · 복기 · 명당 · 검증 · 데이터)로 여섯 화면을 오갑니다. 컴퓨터에서는 화면 위쪽 탭을 씁니다.
             </p>
             <section className="grid gap-3 sm:grid-cols-2">
               {SCREEN_GUIDE.map((s) => (
