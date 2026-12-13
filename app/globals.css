@@ -20,6 +20,12 @@ html.font-large {
 
 /* 모든 숫자(회차·번호·금액·확률·점수)는 자릿수가 흔들리지 않도록 고정폭 숫자를 기본으로 쓴다. */
 body {
+  /* 페이지 바탕: 아주 옅은 블루 틴트 그라디언트. 흰 카드가 또렷하게 떠 보이도록 대비를 준다. */
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(60rem 32rem at 50% -14rem, rgba(59, 130, 246, 0.10), transparent 70%),
+    radial-gradient(40rem 26rem at 100% -6rem, rgba(99, 102, 241, 0.08), transparent 68%);
+  background-repeat: no-repeat;
   font-variant-numeric: tabular-nums;
   /* 한글은 단어 중간에서 줄바꿈되면 읽기 어렵다(“합니 다” 처럼). 단어 단위로만 끊고,
      아주 긴 주소·숫자처럼 어절이 화면보다 길 때만 break-word 로 예외를 둔다. */

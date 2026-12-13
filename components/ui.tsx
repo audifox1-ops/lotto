@@ -3,16 +3,23 @@
 import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ballColor } from '@/lib/lotto/constants';
 
-/** 공 한 개. 공식 색상 위에 얇은 상단 하이라이트를 올려 입체감을 준다. */
+/**
+ * 공 한 개. 공식 색을 바탕으로 왼쪽 위 광택(스페큘러 하이라이트)과 아래쪽 명암을 겹쳐
+ * 실제 로또 공처럼 둥글게 보이도록 한다. 색은 배경색으로 먼저 깔아 두어
+ * 그라디언트를 지원하지 않는 환경에서도 번호가 읽히게 한다.
+ */
 export function Ball({ n, size = 'md', dim = false }: { n: number; size?: 'sm' | 'md' | 'lg'; dim?: boolean }) {
   const dims = size === 'sm' ? 'h-7 w-7 text-xs' : size === 'lg' ? 'h-14 w-14 text-xl' : 'h-10 w-10 text-sm sm:h-11 sm:w-11 sm:text-base';
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border border-black/10 font-bold text-slate-900 shadow-inner ${dims}`}
+      className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-bold text-slate-900 ${dims}`}
       style={{
         backgroundColor: ballColor(n),
-        backgroundImage: 'linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 55%)',
-        opacity: dim ? 0.35 : 1,
+        backgroundImage:
+          'radial-gradient(circle at 30% 22%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.28) 16%, rgba(255,255,255,0) 38%), radial-gradient(circle at 72% 84%, rgba(15,23,42,0.24) 0%, rgba(15,23,42,0) 54%), linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0) 45%, rgba(15,23,42,0.10) 100%)',
+        boxShadow:
+          'inset 0 1px 1px rgba(255,255,255,0.7), inset 0 -3px 5px rgba(15,23,42,0.20), 0 1px 2px rgba(15,23,42,0.16), 0 3px 8px -2px rgba(15,23,42,0.24)',
+        opacity: dim ? 0.32 : 1,
       }}
     >
       {String(n).padStart(2, '0')}
@@ -105,7 +112,7 @@ export function SectionHeader({
           {title}
           {info && <InfoTooltip title={title} text={info} />}
         </h2>
-        {description && <p className="mt-1 text-sm text-slate-600">{description}</p>}
+        {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
       </div>
       {action}
     </div>
@@ -141,7 +148,9 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={`rounded-xl border border-slate-200/90 bg-white p-5 shadow-card sm:p-6 ${className}`}>
+    <section
+      className={`rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.07)] sm:p-6 ${className}`}
+    >
       {(title || action) && (
         <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
           {title && <h2 className="flex flex-wrap items-center text-base font-bold text-slate-900 sm:text-lg">{title}</h2>}
@@ -189,9 +198,10 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
   const base =
-    'inline-flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40';
+    'inline-flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100';
   const styles: Record<ButtonVariant, string> = {
-    primary: 'bg-blue-700 text-white shadow-sm hover:bg-blue-800',
+    primary:
+      'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25 hover:from-blue-700 hover:to-indigo-700 disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:opacity-100 disabled:shadow-none',
     ghost: 'border border-slate-300 bg-white text-slate-700 hover:border-blue-500 hover:text-blue-700',
     danger: 'border border-rose-300 bg-white text-rose-600 hover:bg-rose-50',
   };
@@ -200,7 +210,7 @@ export function Button({
 
 export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+    <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3">
       <p className="text-xs text-slate-500">{label}</p>
       <p className="text-lg font-bold text-slate-900 sm:text-xl">{value}</p>
       {hint && <p className="text-xs text-slate-400">{hint}</p>}
