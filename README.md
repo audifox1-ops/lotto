@@ -139,9 +139,13 @@ tests/lotto.test.ts     Vitest 테스트 (추천·파서·통계)
 tests/betaFeatures.test.ts  요금제, 가계부, 매니페스트 테스트
 tests/freeFeatures.test.ts  스마트 프리셋, 주간 결과 카드, 캘린더, 매뉴얼 키워드 테스트
 tests/manual.test.ts    용어 사전·FAQ·퀵스타트 테스트
-legacy_streamlit/       이전 Python(Streamlit) 버전 — 보관용, 실행 대상 아님
 ```
 
 ## 이전 버전
 
-Python/Streamlit 버전은 `legacy_streamlit/` 에 그대로 보관했습니다 (삭제하지 않았습니다). 엔진과 테스트, 원본 CSV 도 함께 있습니다.
+2.0 이전의 Python/Streamlit 버전(`legacy_streamlit/`, 엔진·테스트·원본 CSV 포함)은 저장소에서 제거했습니다. 내용은 삭제 직전 커밋의 Git 기록에서 그대로 꺼낼 수 있습니다.
+
+```bash
+git log --oneline --diff-filter=D -- legacy_streamlit
+git show <삭제 직전 커밋>:legacy_streamlit/README.md
+```
