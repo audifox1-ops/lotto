@@ -218,8 +218,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const budgetError = validateBudget(budgetKrw);
   const layout = budgetLayout(budgetKrw);
   const target = latestRound + 1;
-  /** Anti-Crowd 점수 계산에 쓰는 직전 회차 번호 (최신 회차 기준) */
-  const latestNumbers = draws.length ? draws[draws.length - 1].numbers : [];
+  /** Anti-Crowd 점수 계산에 쓰는 직전 회차 번호 (최신 회차 기준). 매 렌더 새 배열이 되지 않도록 useMemo 로 묶어 둔다. */
+  const latestNumbers = useMemo(() => (draws.length ? draws[draws.length - 1].numbers : []), [draws]);
   // 무결성 코드: 생성 시각 + 대상 회차 + 현재 표시 중인 조합으로 계산한다. 조합을 고치면 코드도 바뀐다.
   const proof = useMemo<PickProof | null>(
     () =>
@@ -231,7 +231,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             extraction: extractionNo > 0 ? extractionNo : undefined,
           })
         : null,
-    [results, generatedAt, target],
+    [results, generatedAt, target, extractionNo],
   );
   /* 생성 시각이 목표 회차(최신 회차 + 1) 추첨 전인지. 추첨 시각 기준이라 20:00~20:35 사이 생성도 '추첨 전'이다. */
   const latestDrawDate = draws.length ? draws[draws.length - 1].date : null;

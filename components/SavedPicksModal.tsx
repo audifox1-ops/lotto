@@ -6,6 +6,7 @@ import { formatKstStamp } from '@/lib/lotto/slipShare';
 import { renderOmrSheet } from '@/lib/lotto/share';
 import type { SavedPick } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
+import { ConfirmDialog } from './ConfirmDialog';
 import { BallRow, Button, downloadBlob, ErrorText } from './ui';
 
 export interface SavedPicksModalProps {
@@ -23,6 +24,9 @@ export function SavedPicksModal({ open, onClose }: SavedPicksModalProps) {
   const { picks, store, refreshPicks } = useData();
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  /** 삭제 확인을 기다리는 보관 항목 id */
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -40,15 +44,18 @@ export function SavedPicksModal({ open, onClose }: SavedPicksModalProps) {
 
   if (!open) return null;
 
-  async function onDelete(id: string) {
-    if (!store) return;
-    if (!window.confirm('이 보관 항목을 삭제할까요? 삭제하면 되돌릴 수 없습니다.')) return;
+  async function onDelete() {
+    if (!store || deleteId === null) return;
+    setDeleting(true);
     try {
       setError(null);
-      await store.deletePick(id);
+      await store.deletePick(deleteId);
       await refreshPicks();
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
+      setDeleting(false);
+      setDeleteId(null);
     }
   }
 
@@ -109,7 +116,7 @@ export function SavedPicksModal({ open, onClose }: SavedPicksModalProps) {
                     <Button onClick={() => onSavePng(pick)} disabled={savingId === pick.id}>
                       {savingId === pick.id ? '용지 만드는 중…' : '용지 PNG 저장'}
                     </Button>
-                    <Button variant="danger" onClick={() => onDelete(pick.id)} disabled={!store}>
+                    <Button variant="danger" onClick={() => setDeleteId(pick.id)} disabled={!store}>
                       삭제
                     </Button>
                   </div>
@@ -118,6 +125,16 @@ export function SavedPicksModal({ open, onClose }: SavedPicksModalProps) {
             </ul>
           )}
         </div>
+
+        <ConfirmDialog
+          open={deleteId !== null}
+          title="보관 항목을 삭제할까요?"
+          description="삭제하면 되돌릴 수 없습니다. 같은 번호를 다시 남기려면 추천 결과에서 보관함에 저장해야 합니다."
+          confirmLabel={deleting ? '삭제 중…' : '삭제'}
+          busy={deleting}
+          onConfirm={onDelete}
+          onCancel={() => setDeleteId(null)}
+        />
       </div>
     </div>
   );

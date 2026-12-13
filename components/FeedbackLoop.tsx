@@ -21,6 +21,7 @@ import {
 } from '@/lib/lotto/feedback';
 import type { Draw, FailureTag, FeedbackLog, PurchaseTicket, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
+import { ConfirmDialog } from './ConfirmDialog';
 import { QrScannerModal } from './QrScannerModal';
 import { PLAY_TYPE_LABEL, playTypeOfGame } from '@/lib/lotto/qr';
 import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
@@ -297,16 +298,23 @@ function TicketList() {
   const { tickets, drawsByRound, deleteTicket } = useData();
   const [message, setMessage] = useState<string | null>(null);
   const [filterRound, setFilterRound] = useState<number | 'all'>('all');
+  /** 삭제 확인을 기다리는 구매 내역 id */
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const rounds = useMemo(() => Array.from(new Set(tickets.map((t) => t.round))).sort((a, b) => b - a), [tickets]);
   const visibleTickets = filterRound === 'all' ? tickets : tickets.filter((t) => t.round === filterRound);
 
-  async function onDelete(id: string) {
-    if (!window.confirm('이 구매 내역을 삭제할까요? 복기 기록도 다시 계산됩니다.')) return;
+  async function onDelete() {
+    if (deleteId === null) return;
+    setDeleting(true);
     try {
-      await deleteTicket(id);
+      await deleteTicket(deleteId);
       setMessage('구매 내역을 삭제했습니다.');
     } catch (e) {
       setMessage(errorMessage(e));
+    } finally {
+      setDeleting(false);
+      setDeleteId(null);
     }
   }
 
@@ -350,7 +358,7 @@ function TicketList() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-base font-bold tracking-tight text-slate-900">{t.round}회 구매 영수증</span>
                 <Badge tone="slate">{TICKET_SOURCE_LABEL[t.source]}</Badge>
-                <Button variant="danger" className="ml-auto" onClick={() => onDelete(t.id)}>
+                <Button variant="danger" className="ml-auto" onClick={() => setDeleteId(t.id)}>
                   삭제
                 </Button>
               </div>
@@ -391,6 +399,16 @@ function TicketList() {
           </div>
         );
       })}
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        title="이 구매 내역을 삭제할까요?"
+        description="삭제하면 복기 기록과 학습 보정도 그 내역을 빼고 다시 계산됩니다. 되돌릴 수 없습니다."
+        confirmLabel={deleting ? '삭제 중…' : '삭제'}
+        busy={deleting}
+        onConfirm={onDelete}
+        onCancel={() => setDeleteId(null)}
+      />
     </div>
   );
 }
@@ -403,7 +421,6 @@ function PostmortemView() {
 
   const log: FeedbackLog | null = selected !== null ? (feedbackLogs.find((l) => l.round === selected) ?? null) : null;
   const draw = selected !== null ? drawsByRound.get(selected) : undefined;
-  const roundTickets = selected !== null ? tickets.filter((t) => t.round === selected) : [];
 
   const cold = useMemo(() => {
     if (!draw) return new Set<number>();
@@ -411,6 +428,8 @@ function PostmortemView() {
   }, [draws, draw]);
 
   const games: { ticket: PurchaseTicket; numbers: number[]; diag: GameDiagnosis | null }[] = useMemo(() => {
+    // 선택 회차의 구매 내역을 안에서 골라야 의존성이 안정적이다 (밖에서 만들면 매 렌더 새 배열이 된다).
+    const roundTickets = selected !== null ? tickets.filter((t) => t.round === selected) : [];
     return roundTickets.flatMap((t) =>
       t.games.map((numbers, i) => ({
         ticket: t,
@@ -418,7 +437,7 @@ function PostmortemView() {
         diag: draw ? analyzeGame(numbers, draw, cold, i + 1) : null,
       })),
     );
-  }, [roundTickets, draw, cold]);
+  }, [tickets, selected, draw, cold]);
 
   if (feedbackLogs.length === 0) {
     return <p className="text-sm text-slate-500">아직 복기할 기록이 없습니다. 추첨 완료된 회차의 구매 내역을 저장하면 여기에 나타납니다.</p>;
@@ -570,6 +589,8 @@ function TrendView() {
   const { feedbackLogs, profile, learningSettings, setLearningStrength, resetLearning } = useData();
   const [draft, setDraft] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   const totals = useMemo(() => {
     let games = 0;
@@ -630,12 +651,15 @@ function TrendView() {
   }
 
   async function onReset() {
-    if (!window.confirm('학습 이력을 초기화할까요? 복기 기록은 지워지고, 지금까지의 구매 내역은 학습에 더 이상 반영되지 않습니다. 구매 내역 자체는 남습니다.')) return;
+    setResetting(true);
     try {
       await resetLearning();
       setMessage('학습 이력을 초기화했습니다.');
     } catch (e) {
       setMessage(errorMessage(e));
+    } finally {
+      setResetting(false);
+      setResetOpen(false);
     }
   }
 
@@ -760,7 +784,7 @@ function TrendView() {
             <p className="text-xs text-slate-500">강도를 0%로 두면 보정 없이 기준 전략만 사용합니다. 과거 회차 가중치는 감쇠(0.85)되며, 보정 폭은 최소 3회차가 쌓인 뒤 완전히 적용됩니다.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="danger" onClick={onReset}>
+            <Button variant="danger" onClick={() => setResetOpen(true)} disabled={resetting}>
               학습 이력 초기화
             </Button>
             {learningSettings && learningSettings.resetAfterRound > 0 && (
@@ -770,6 +794,16 @@ function TrendView() {
           {message && <p className="text-xs text-slate-600">{message}</p>}
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={resetOpen}
+        title="학습 이력을 초기화할까요?"
+        description="복기 기록이 지워지고, 지금까지의 구매 내역은 학습에 더 이상 반영되지 않습니다. 구매 내역과 보관함은 그대로 남으며, 되돌릴 수 없습니다."
+        confirmLabel={resetting ? '초기화 중…' : '초기화'}
+        busy={resetting}
+        onConfirm={onReset}
+        onCancel={() => setResetOpen(false)}
+      />
     </div>
   );
 }
