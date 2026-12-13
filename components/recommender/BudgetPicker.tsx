@@ -26,7 +26,10 @@ export function BudgetPicker({
         예산 선택 (5,000원 단위)
         {maxKrw > BUDGET_MIN_KRW && <ProTag unlocked={multiSlipOpen} />}
       </p>
-      <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+      {/* 금액은 만 단위 축약(5천) 대신 실제 숫자 그대로 보여 준다. 360px 큰 글씨 모드에서
+          한 줄에 5개(버튼 폭 약 48px)로는 "50,000원"(글자 폭 약 65px)이 들어가지 않아
+          모바일은 3열, 태블릿은 5열, 넓은 화면은 예전처럼 10열로 둔다. */}
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-10">
         {BUDGET_OPTIONS.map((b) => (
           <button
             key={b}
@@ -34,11 +37,11 @@ export function BudgetPicker({
             disabled={b > maxKrw}
             title={b > maxKrw ? '현재 요금제에서 사용할 수 없는 예산입니다 (Pro 전용)' : undefined}
             onClick={() => onChange(b)}
-            className={`rounded-lg border px-1 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`rounded-lg border px-0.5 py-2 text-xs font-semibold whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40 ${
               value === b ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'
             }`}
           >
-            {(b / 1000).toLocaleString('ko-KR')}천
+            {b.toLocaleString('ko-KR')}원
           </button>
         ))}
       </div>
