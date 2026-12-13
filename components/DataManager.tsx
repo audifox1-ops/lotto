@@ -395,7 +395,7 @@ function NaverPasteCard() {
           onChange={(e) => setText(e.target.value)}
           rows={6}
           aria-label="네이버 검색 결과 텍스트"
-          placeholder={'예) 1253회차 (2026.12.05.)\n당첨번호\n6\n12\n16\n20\n32\n41\n보너스\n18'}
+          placeholder={'예) 1254회차 (2026.12.12.)\n당첨번호\n24\n33\n36\n39\n41\n43\n보너스\n23'}
           className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
         />
         {outcome && !outcome.ok && <ErrorText>{outcome.error}</ErrorText>}

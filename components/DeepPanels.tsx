@@ -18,7 +18,6 @@ import {
   analyzeCrowdDilution,
   analyzeRandomnessDiagnostics,
   analyzeStructuralDeep,
-  gridPosition,
   partnersOf,
   type ComboFeatures,
   type CrowdGroup,
@@ -403,7 +402,7 @@ function RandomnessView({ draws }: { draws: Draw[] }) {
       <Card title="다중 검정 해석 가이드">
         <p className="text-sm text-slate-700">
           동반 출현 990쌍을 동시에 검정하면 우연히 유의해 보이는 쌍이 많이 나옵니다. 그래서 Benjamini-Hochberg 방식으로 <b>FDR(거짓 발견율)</b> 을
-          보정한 q값을 함께 보여줍니다. q &lt; 0.05 는 "유의한 쌍 중 5% 이하만 우연일 것으로 기대됨"을 뜻합니다. 이 분석은 과거 패턴을 설명할 뿐
+          보정한 q값을 함께 보여줍니다. q &lt; 0.05 는 &quot;유의한 쌍 중 5% 이하만 우연일 것으로 기대됨&quot;을 뜻합니다. 이 분석은 과거 패턴을 설명할 뿐
           다음 회차 당첨을 예측하지 않습니다.
         </p>
       </Card>

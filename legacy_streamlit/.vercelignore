@@ -1,6 +1,0 @@
-legacy/
-tests/
-.pytest_cache/
-__pycache__/
-.streamlit/
-*.md
