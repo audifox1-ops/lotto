@@ -9,7 +9,17 @@ const FEEDBACK_URL = process.env.NEXT_PUBLIC_FEEDBACK_URL;
 const ISSUES_URL = 'https://github.com/audifox1-ops/lotto/issues';
 
 const BUTTON_CLASS =
-  'inline-flex items-center rounded-xl bg-white px-3 py-2 text-sm font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50';
+  'inline-flex min-h-[36px] touch-manipulation items-center rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm';
+
+/** 모바일에서는 헤더 한 줄에 들어가도록 짧은 라벨을 쓴다. */
+function ButtonLabel() {
+  return (
+    <>
+      <span className="sm:hidden">피드백</span>
+      <span className="hidden sm:inline">베타 피드백 보내기</span>
+    </>
+  );
+}
 
 export function FeedbackButton() {
   const [open, setOpen] = useState(false);
@@ -26,7 +36,7 @@ export function FeedbackButton() {
   if (FEEDBACK_URL) {
     return (
       <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer" className={BUTTON_CLASS}>
-        베타 피드백 보내기
+        <ButtonLabel />
       </a>
     );
   }
@@ -34,7 +44,7 @@ export function FeedbackButton() {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className={BUTTON_CLASS}>
-        베타 피드백 보내기
+        <ButtonLabel />
       </button>
       {open && (
         <div
