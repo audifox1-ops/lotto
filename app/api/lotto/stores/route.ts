@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { fetchWinningStores, latestRoundCandidate } from '@/lib/lotto/stores.mjs';
+import { aggregateStores, fetchWinningStores, latestRoundCandidate } from '@/lib/lotto/stores.mjs';
+import type { WinningStore } from '@/lib/lotto/stores.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,6 +12,10 @@ const TIMEOUT_MS = 6000;
 const MAX_ROUND = 9999;
 /** 최신 회차를 찾을 때 거슬러 확인할 최대 회차 수 */
 const LATEST_LOOKBACK = 4;
+/** 최근 누적 모드에서 기본으로 합치는 회차 수 */
+const RECENT_DEFAULT_COUNT = 10;
+/** 최근 누적 모드에서 합칠 수 있는 최대 회차 수 */
+const RECENT_MAX_COUNT = 10;
 
 const noStore = { 'Cache-Control': 'no-store' };
 
@@ -51,14 +56,119 @@ async function resolveLatestRound(): Promise<
   return { kind: 'error', reason: lastReason };
 }
 
+/** count 쿼리를 1..10 사이 정수로 맞춘다. 없거나 잘못된 값이면 기본 10회. */
+function readCountParam(raw: string | null): number {
+  if (raw === null || raw.trim() === '') return RECENT_DEFAULT_COUNT;
+  const value = Number(raw.trim());
+  if (!Number.isFinite(value)) return RECENT_DEFAULT_COUNT;
+  return Math.min(RECENT_MAX_COUNT, Math.max(1, Math.trunc(value)));
+}
+
+/**
+ * 최근 N회 누적 판매점. 여러 회차를 동시에 받아 판매점별로 합친다.
+ * 한두 회차가 비어 있거나 실패해도 받은 회차만으로 목록을 만든다.
+ */
+async function resolveRecentRounds(
+  latest: number,
+  count: number,
+): Promise<
+  | { kind: 'ok'; rounds: number[]; stores: WinningStore[]; failedRounds: number[] }
+  | { kind: 'error'; reason: string }
+> {
+  const rounds: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const round = latest - i;
+    if (round < 1) break;
+    rounds.push(round);
+  }
+
+  const results = await Promise.all(rounds.map((round) => fetchWinningStores(round, { timeoutMs: TIMEOUT_MS })));
+
+  const collected: WinningStore[] = [];
+  const okRounds: number[] = [];
+  const failedRounds: number[] = [];
+  let lastReason = '';
+  results.forEach((result, index) => {
+    if (result.kind === 'ok') {
+      okRounds.push(rounds[index]);
+      collected.push(...result.stores);
+    } else {
+      failedRounds.push(rounds[index]);
+      if (result.kind === 'error') lastReason = result.reason;
+    }
+  });
+
+  if (okRounds.length === 0) {
+    return {
+      kind: 'error',
+      reason: lastReason || `최근 ${rounds.length}회 판매점 목록이 아직 없습니다.`,
+    };
+  }
+
+  return { kind: 'ok', rounds: okRounds, stores: aggregateStores(collected), failedRounds };
+}
+
 /**
  * GET /api/lotto/stores?round=1254
  * 해당 회차의 1·2등 배출 판매점 목록을 좌표·배출 방식과 함께 돌려준다.
  * round 를 생략하면 최신 추첨 회차를 쓴다.
+ *
+ * GET /api/lotto/stores?mode=recent&latest=1254&count=10
+ * 최근 N회(기본 10회, 1..10) 1·2등 배출 판매점을 합쳐 배출 횟수와 함께 돌려준다.
+ * latest 를 생략하면 최신 추첨 회차를 기준으로 센다.
  */
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
+    const mode = url.searchParams.get('mode');
+
+    if (mode !== null && mode.trim() !== '' && mode.trim() !== 'recent') {
+      return fail(400, 'mode 는 recent 만 지원합니다. 예: /api/lotto/stores?mode=recent&latest=1254');
+    }
+
+    if (mode !== null && mode.trim() === 'recent') {
+      const latestParam = readRoundParam(url.searchParams.get('latest'));
+      if (latestParam === 'invalid') {
+        return fail(400, 'latest 는 1 이상의 정수여야 합니다. 예: /api/lotto/stores?mode=recent&latest=1254');
+      }
+      const count = readCountParam(url.searchParams.get('count'));
+
+      let latest: number;
+      if (latestParam === null) {
+        const resolved = await resolveLatestRound();
+        if (resolved.kind === 'error') return fail(502, resolved.reason, 'upstream');
+        latest = resolved.round;
+      } else {
+        latest = latestParam;
+      }
+
+      const recent = await resolveRecentRounds(latest, count);
+      if (recent.kind === 'error') {
+        return fail(502, `동행복권 판매점 조회 실패: ${recent.reason}`, 'upstream');
+      }
+
+      const body = {
+        ok: true,
+        mode: 'recent' as const,
+        latest,
+        rounds: recent.rounds,
+        stores: recent.stores,
+        total: recent.stores.length,
+        failedRounds: recent.failedRounds,
+        kind: recent.stores.length === 0 ? ('empty' as const) : ('ok' as const),
+      };
+      if (recent.stores.length === 0) {
+        return NextResponse.json(
+          { ...body, message: `최근 ${recent.rounds.length}회 판매점 정보가 아직 없습니다.` },
+          { headers: noStore },
+        );
+      }
+      return NextResponse.json(body, {
+        // 최근 누적 목록은 새 회차가 나올 때만 바뀐다. 여러 사용자가 같은 목록을 열어도 동행복권에는 드물게 나간다.
+        headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=604800' },
+      });
+    }
+
     const parsed = readRoundParam(url.searchParams.get('round'));
     if (parsed === 'invalid') {
       return fail(400, 'round 는 1 이상의 정수여야 합니다. 예: /api/lotto/stores?round=1254');
