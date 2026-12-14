@@ -41,6 +41,16 @@ import { buildPickProof, type PickProof } from '@/lib/lotto/proof';
 import { buildExtractionExplanation, explainGame } from '@/lib/lotto/extractionExplain';
 import { estimateFilteredSpace, spaceFiltersFrom } from '@/lib/lotto/spaceEstimator';
 import { generatedBeforeTargetDraw } from '@/lib/lotto/drawTiming';
+import {
+  DESKTOP_ONLINE_BUY_URL,
+  MOBILE_ONLINE_BUY_URL,
+  fitOnlineGames,
+  formatOnlineGames,
+  getOnlineBuyStatus,
+  isMobileDevice,
+  onlineLimitNote,
+  type OnlineBuyState,
+} from '@/lib/lotto/onlineBuy';
 import { ExtractionExplainModal } from './ExtractionExplainModal';
 import { SavedPicksModal } from './SavedPicksModal';
 import { SpaceExplorerBar } from './SpaceExplorerBar';
@@ -154,6 +164,17 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const planStatus = getActivePlanStatus();
   const multiSlipOpen = canAccessFeature('multi_slip_budget', planStatus.tier);
   const markingAllowed = canAccessFeature('store_marking_mode', planStatus.tier);
+
+  /* 동행복권 온라인 구매: 기기에 맞는 입구와 지금 구매 가능한지 (KST 기준, 1분마다 다시 본다) */
+  const [buyUrl, setBuyUrl] = useState(DESKTOP_ONLINE_BUY_URL);
+  const [buyStatus, setBuyStatus] = useState<OnlineBuyState | null>(null);
+  useEffect(() => {
+    setBuyUrl(isMobileDevice(navigator.userAgent) ? MOBILE_ONLINE_BUY_URL : DESKTOP_ONLINE_BUY_URL);
+    const tick = () => setBuyStatus(getOnlineBuyStatus());
+    tick();
+    const timer = setInterval(tick, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   /* 자율 분석: 회차 수·최신 회차·복기 기록 수로만 갱신한다 (스펙의 메모이제이션 키). */
   const plan = useMemo<AutoPilotPlan | null>(
@@ -495,6 +516,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     ? results.map((r, i) => ({ index: i + 1, mode: r.mode, numbers: r.numbers, relaxLevel: r.relaxLevel, warnings: r.warnings }))
     : [];
   const allNumbers = results ? results.map((r) => r.numbers) : [];
+  /* 온라인(회차당 5게임) 한도를 넘을 때만 붙이는 한 줄 */
+  const onlineNote = onlineLimitNote((results ?? []).length);
   const resultLabel = resultEngine === 'auto' ? '자율분석' : '추천';
 
   function onGenerate(next: 'auto' | 'manual') {
@@ -620,6 +643,14 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
           : buildShareUrl(window.location.origin, window.location.pathname, { round: target, mode: resultMode, games: allNumbers });
     const ok = await copyText(text);
     notify(ok ? (kind === 'link' ? '공유 링크를 복사했습니다.' : '클립보드에 복사했습니다.') : '복사에 실패했습니다.');
+  }
+
+  /** 온라인 구매 한도(5게임)만큼만 복사한다. 동행복권 화면에 옮겨 적을 때 쓴다. */
+  async function onCopyOnlineGames() {
+    if (!results) return;
+    const picked = fitOnlineGames(results.map((g) => g.numbers));
+    const ok = await copyText(formatOnlineGames(picked));
+    notify(ok ? `앞 ${picked.length}게임(${won(picked.length * COST_PER_GAME)})을 복사했습니다.` : '복사에 실패했습니다.');
   }
 
   /** 카카오톡 공유: 모바일은 OS 공유 시트, 그 밖에는 클립보드 복사 */
@@ -1104,6 +1135,35 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             </div>
           }
         >
+          {/* 동행복권 바로 구매 (온라인 구매 가능 시간·5게임 한도 한 줄 안내) */}
+          {(results ?? []).length > 0 && (
+            <div className="mb-3 rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 via-amber-50/70 to-white p-3">
+              <a
+                href={buyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-amber-500/25 transition active:scale-[0.99] sm:inline-flex sm:w-auto"
+              >
+                <span aria-hidden="true">🎟️</span>
+                동행복권 바로 구매
+                <span aria-hidden="true" className="text-[11px] opacity-80">
+                  ↗
+                </span>
+              </a>
+              <p className="mt-2 text-xs font-semibold leading-relaxed text-amber-900">
+                {buyStatus ? buyStatus.label : '평일 06~24시 모바일 구매 · 주말은 PC·판매점'}
+              </p>
+              {onlineNote && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="text-xs font-semibold leading-relaxed text-amber-900">{onlineNote}</p>
+                  <Button className="min-h-[32px] px-2 py-1 text-xs" onClick={onCopyOnlineGames}>
+                    앞 5게임 복사
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
           {resultAdaptive && (
             <p className="mb-3 text-xs text-emerald-800">
               ✓ 누적 학습 보정 적용됨 · {resultEngine === 'auto' ? '자율 분석 계획에 반영' : '수동 설정'}
