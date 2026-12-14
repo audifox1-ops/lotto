@@ -859,10 +859,10 @@ export function FeedbackLoop() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 p-3">
             <Button variant="primary" onClick={() => { setQrNotice(null); setQrOpen(true); }}>
-              📷 QR코드 스캔 / 영수증 입력
+              📷 영수증 QR · 온라인 캡처 입력
             </Button>
             <span className="text-xs text-slate-600">
-              동행복권 종이 영수증의 QR 을 카메라로 스캔하거나, 영수증 사진을 올리거나, QR 주소를 붙여넣으면 게임 전체가 한 번에 등록됩니다.
+              종이 영수증은 QR(카메라·사진·주소)로, 온라인 구매 티켓(로또6/45 티켓 보기)은 화면 캡처를 올리거나 복사한 글자를 붙여넣으면 게임 전체가 한 번에 등록됩니다.
             </span>
           </div>
           {qrNotice && <p className="text-sm font-semibold text-emerald-700">{qrNotice}</p>}
@@ -877,7 +877,7 @@ export function FeedbackLoop() {
                 gameSources: receipt.gameSources,
                 playTypes: receipt.playTypes,
                 cost: receipt.games.length * COST_PER_GAME,
-                memo: 'QR 영수증 입력',
+                memo: '영수증·캡처 입력',
               });
               if (result.added === 0) {
                 setQrNotice(`${receipt.round}회: 모든 게임이 이미 등록된 조합이라 저장하지 않았습니다.`);
