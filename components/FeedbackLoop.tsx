@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Cell } from 'recharts';
 import { sharesTo100 } from '@/lib/lotto/percent';
 import { COST_PER_GAME, MODE_LABEL, RANK_LABEL, SLOT_LABELS } from '@/lib/lotto/constants';
@@ -28,11 +28,34 @@ import { PLAY_TYPE_LABEL, playTypeOfGame } from '@/lib/lotto/qr';
 import { Ball, Badge, BallRow, Button, Card, ErrorText, GradedBallRow, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
 import { LedgerCard } from './LedgerCard';
 import { WeeklyResultCard } from './WeeklyResultCard';
+import { calculateLottoLedger } from '@/lib/lotto/ledger';
+import { buildWeeklyResultSummary } from '@/lib/lotto/weekly';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
 import { termHelp } from '@/lib/manual/content';
 
 const INPUT = 'w-14 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm';
 const EMPTY_ROW = (): string[] => ['', '', '', '', '', ''];
+
+const won = (krw: number) => `${Math.round(krw).toLocaleString('ko-KR')}원`;
+const signedWon = (krw: number) => `${krw >= 0 ? '+' : '−'}${Math.abs(Math.round(krw)).toLocaleString('ko-KR')}원`;
+
+/** 접이식 카드 한 장. 요약 줄은 한 번에 읽히도록 제목 + 짧은 수치만 둔다. */
+function FoldCard({ summary, hint, children }: { summary: string; hint?: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <summary className="flex min-h-[48px] cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-4 py-3 text-sm font-bold text-slate-800 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 break-keep">{summary}</span>
+        <span className="flex items-center gap-2">
+          {hint && <span className="text-xs font-semibold text-slate-500">{hint}</span>}
+          <span aria-hidden="true" className="text-slate-400 transition group-open:rotate-180">
+            ▾
+          </span>
+        </span>
+      </summary>
+      <div className="border-t border-slate-100 p-3 sm:p-4">{children}</div>
+    </details>
+  );
+}
 
 const DEVIATION_LABELS: { key: 'sumDelta' | 'oddDelta' | 'highDelta' | 'acDelta' | 'consecDelta' | 'coldDelta'; label: string; unit: string }[] = [
   { key: 'sumDelta', label: '합계', unit: '' },
@@ -808,21 +831,43 @@ function TrendView() {
 }
 
 export function FeedbackLoop() {
-  const { feedbackError, storeInfo, addTicket } = useData();
+  const { tickets, draws, drawsByRound, feedbackError, storeInfo, addTicket } = useData();
   const [qrOpen, setQrOpen] = useState(false);
   const [qrNotice, setQrNotice] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const manualRef = useRef<HTMLDetailsElement>(null);
   const planStatus = getActivePlanStatus();
   const adaptiveOpen = canAccessFeature('adaptive_feedback', planStatus.tier);
+
+  const ledger = useMemo(() => calculateLottoLedger(tickets, draws), [tickets, draws]);
+  const ledgerLine = ledger.ticketCount === 0 ? '기록 없음' : `누적 구매 ${won(ledger.totalSpent)} · 당첨 ${won(ledger.totalWon)}`;
+
+  /* 가장 최근에 추첨이 끝난 회차의 순손익 한 줄 요약. 회차가 없으면 안내 문구. */
+  const weeklyLine = useMemo(() => {
+    const graded = [...new Set(tickets.map((t) => t.round))].filter((r) => drawsByRound.has(r)).sort((a, b) => b - a);
+    const draw = graded.length > 0 ? drawsByRound.get(graded[0]) : undefined;
+    if (!draw) return '추첨 완료 회차 없음';
+    const summary = buildWeeklyResultSummary(tickets, draw);
+    return `${summary.round}회 순손익 ${signedWon(summary.netProfit)}`;
+  }, [tickets, drawsByRound]);
+
+  function openQr() {
+    setQrNotice(null);
+    setQrOpen(true);
+  }
+
+  /* '번호 직접 입력' 버튼은 접힌 수동 입력 폼을 펼치고 그 자리로 이동한다. */
+  function openManual() {
+    setManualOpen(true);
+    requestAnimationFrame(() => manualRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }
 
   return (
     <div className="space-y-4">
       <SectionHeader
         title="구매 복기 & 학습"
-        description="산 번호를 등록하면 추첨 후 자동으로 채점하고, 낙첨 원인을 분석해 다음 추천에 조금씩 반영합니다."
+        description="영수증을 올리면 추첨 뒤 자동 채점합니다."
       />
-
-      <WeeklyResultCard />
-      <LedgerCard />
 
       {!adaptiveOpen && (
         <Card title={<span className="inline-flex flex-wrap items-center gap-2">자가학습 복기 <ProTag unlocked={false} /></span>}>
@@ -834,18 +879,78 @@ export function FeedbackLoop() {
 
       {adaptiveOpen && (
         <>
-      <Card title="이 기능이 하는 일">
-        <div className="space-y-2 text-sm text-slate-700">
-          <p>
-            실제로 산 번호를 입력하면 추첨 결과와 자동으로 대조해 낙첨 원인을 분석하고, 그 결과를 다음 회차 추천에 조금씩 반영합니다.
-          </p>
-          <p className="rounded-xl bg-amber-50 p-3 text-amber-900">
-            <strong>중요:</strong> 이 엔진은 당첨 확률을 높이지 않습니다. 로또는 매 회차 독립 무작위 추첨이므로 과거 낙첨이 쌓였다고 다음 회차 당첨 확률이 올라가지 않습니다(도박사의 오류).
-            보정은 같은 방향으로 반복되는 <strong>선택 편향</strong>(구간 쏠림, 합계, 홀짝, 콜드 비중, 생일 번호 편중)만 줄이는 것이 목적입니다.
-          </p>
-          {storeInfo && <p className="text-xs text-slate-500">저장 방식: {storeInfo.label}</p>}
+      {/* 1. 입력 행동: 첫 화면에서 바로 보이는 주 버튼 */}
+      <section className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3 shadow-sm sm:p-4">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button variant="primary" className="min-h-[52px] w-full text-base sm:flex-1" onClick={openQr}>
+            📷 영수증 QR · 온라인 캡처 입력
+          </Button>
+          <Button className="min-h-[48px] w-full bg-white sm:w-auto" onClick={openManual}>
+            ✏️ 번호 직접 입력
+          </Button>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-slate-600">
+          종이 영수증은 QR로, 온라인 티켓은 캡처·붙여넣기로 한 번에 등록됩니다.
+        </p>
+        {qrNotice && <p className="mt-2 text-sm font-semibold text-emerald-700">{qrNotice}</p>}
+      </section>
+
+      <QrScannerModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        onConfirm={async (receipt) => {
+          const result = await addTicket({
+            round: receipt.round,
+            source: receipt.source,
+            games: receipt.games,
+            gameSources: receipt.gameSources,
+            playTypes: receipt.playTypes,
+            cost: receipt.games.length * COST_PER_GAME,
+            memo: '영수증·캡처 입력',
+          });
+          if (result.added === 0) {
+            setQrNotice(`${receipt.round}회: 모든 게임이 이미 등록된 조합이라 저장하지 않았습니다.`);
+          } else {
+            setQrNotice(
+              `${receipt.round}회에 ${result.added}게임을 등록했습니다.${result.skipped > 0 ? ` 중복 ${result.skipped}게임은 제외했습니다.` : ''}`,
+            );
+          }
+          return { added: result.added };
+        }}
+      />
+
+      {/* 2. 결과: 입력 바로 아래에 내 영수증과 채점 결과를 둔다 */}
+      <Card title="내 구매 영수증 · 채점 결과">
+        <div className="space-y-3">
+          {tickets.length === 0 ? (
+            <p className="text-sm text-slate-600">
+              위의 <strong>📷 영수증 QR · 온라인 캡처 입력</strong>으로 영수증을 올리면 여기에 바로 채점 결과가 쌓입니다.
+            </p>
+          ) : null}
+          <TicketList />
         </div>
       </Card>
+
+      {/* 3. 수동 입력: 필요할 때만 펼치는 접이식 폼 */}
+      <details
+        ref={manualRef}
+        open={manualOpen}
+        onToggle={(e) => setManualOpen(e.currentTarget.open)}
+        className="group rounded-2xl border border-slate-200 bg-white shadow-sm"
+      >
+        <summary className="flex min-h-[48px] cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-4 py-3 text-sm font-bold text-slate-700 [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 break-keep">✏️ 직접 번호 수동 입력 (선택)</span>
+          <span className="flex items-center gap-2 text-xs font-normal text-slate-500">
+            번호를 손으로 적을 때
+            <span aria-hidden="true" className="text-slate-400 transition group-open:rotate-180">
+              ▾
+            </span>
+          </span>
+        </summary>
+        <div className="border-t border-slate-100 p-4 sm:p-5">
+          <PurchaseForm />
+        </div>
+      </details>
 
       {feedbackError && (
         <Card title="복기 계산 오류">
@@ -854,61 +959,46 @@ export function FeedbackLoop() {
         </Card>
       )}
 
-      <Card title="A. 구매 내역 입력">
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 p-3">
-            <Button variant="primary" onClick={() => { setQrNotice(null); setQrOpen(true); }}>
-              📷 영수증 QR · 온라인 캡처 입력
-            </Button>
-            <span className="text-xs text-slate-600">
-              종이 영수증은 QR(카메라·사진·주소)로, 온라인 구매 티켓(로또6/45 티켓 보기)은 화면 캡처를 올리거나 복사한 글자를 붙여넣으면 게임 전체가 한 번에 등록됩니다.
-            </span>
-          </div>
-          {qrNotice && <p className="text-sm font-semibold text-emerald-700">{qrNotice}</p>}
-          <QrScannerModal
-            open={qrOpen}
-            onClose={() => setQrOpen(false)}
-            onConfirm={async (receipt) => {
-              const result = await addTicket({
-                round: receipt.round,
-                source: receipt.source,
-                games: receipt.games,
-                gameSources: receipt.gameSources,
-                playTypes: receipt.playTypes,
-                cost: receipt.games.length * COST_PER_GAME,
-                memo: '영수증·캡처 입력',
-              });
-              if (result.added === 0) {
-                setQrNotice(`${receipt.round}회: 모든 게임이 이미 등록된 조합이라 저장하지 않았습니다.`);
-              } else {
-                setQrNotice(
-                  `${receipt.round}회에 ${result.added}게임을 등록했습니다.${result.skipped > 0 ? ` 중복 ${result.skipped}게임은 제외했습니다.` : ''}`,
-                );
-              }
-              return { added: result.added };
-            }}
-          />
-          <PurchaseForm />
-          <div className="space-y-2">
-            <p className="text-sm font-semibold text-slate-700">입력한 구매 내역</p>
-            <TicketList />
-          </div>
+      {/* 4. 설명: 접힌 안내 */}
+      <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
+        <summary className="cursor-pointer list-none font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+          복기 엔진 안내 (도박사의 오류 방지) ▾
+        </summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            실제로 산 번호를 입력하면 추첨 결과와 자동으로 대조해 낙첨 원인을 분석하고, 그 결과를 다음 회차 추천에 조금씩 반영합니다.
+          </p>
+          <p className="rounded-xl bg-amber-50 p-3 text-amber-900">
+            <strong>중요:</strong> 이 엔진은 당첨 확률을 높이지 않습니다. 로또는 매 회차 독립 무작위 추첨이므로 과거 낙첨이 쌓였다고 다음 회차 당첨 확률이 올라가지 않습니다(도박사의 오류).
+            보정은 같은 방향으로 반복되는 <strong>선택 편향</strong>(구간 쏠림, 합계, 홀짝, 콜드 비중, 생일 번호 편중)만 줄이는 것이 목적입니다.
+          </p>
+          {storeInfo && <p className="text-slate-500">저장 방식: {storeInfo.label}</p>}
         </div>
-      </Card>
+      </details>
 
-      <Card title="B. 회차별 복기">
+      {/* 5. 회차별 복기 · 누적 학습: 무거운 분석은 접어 둔다 */}
+      <FoldCard summary="B. 회차별 복기" hint="회차 선택 · 게임별 대조 · 편차">
         <PostmortemView />
-      </Card>
+      </FoldCard>
 
-      <Card title="C. 누적 학습 · 추세 · 보정 프로필">
+      <FoldCard summary="C. 누적 학습 · 추세 · 보정 프로필" hint="누적 수익률 · 학습 강도">
         <TrendView />
-      </Card>
+      </FoldCard>
+        </>
+      )}
+
+      {/* 6. 요약 카드: 두 카드를 접어서 결과 뒤로 내린다 (무료 요금제에서도 가계부는 그대로 보인다) */}
+      <FoldCard summary="📊 주간 당첨 결과 카드" hint={weeklyLine}>
+        <WeeklyResultCard />
+      </FoldCard>
+
+      <FoldCard summary="💰 누적 로또 가계부" hint={ledgerLine}>
+        <LedgerCard />
+      </FoldCard>
 
       <p className="text-center text-xs text-slate-400">
         선택 게임과 당첨 번호의 일치 여부는 추첨 결과가 반영된 뒤에 계산됩니다. 상금은 회차별 공식 1·2·3·4·5등 금액을 기준으로 합니다.
       </p>
-        </>
-      )}
     </div>
   );
 }
