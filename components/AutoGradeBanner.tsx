@@ -5,7 +5,7 @@ import { RANK_LABEL } from '@/lib/lotto/constants';
 import { buildWeeklyResultSummary } from '@/lib/lotto/weekly';
 import { useData } from './DataProvider';
 import { SaturdayReminderToggle } from './SaturdayReminderToggle';
-import { BallRow, Button } from './ui';
+import { GradedBallRow, Button } from './ui';
 
 /** 배너를 닫았다는 표시. 회차·게임 수·당첨금이 바뀌면 다시 보여 준다. */
 const DISMISS_KEY = 'lotto.v2.autoGradeBannerDismissed';
@@ -87,14 +87,22 @@ export function AutoGradeBanner({ onOpenFeedback }: { onOpenFeedback: () => void
                     베스트 {summary.best.matches}개 일치
                     {summary.best.bonusHit ? ' + 보너스' : ''}
                   </span>
-                  <BallRow numbers={summary.best.numbers} size="sm" />
+                  <GradedBallRow numbers={summary.best.numbers} draw={drawsByRound.get(summary.round)} size="sm" />
                 </div>
               )}
             </>
           ) : (
-            <p className="break-keep text-sm font-bold text-slate-800 sm:text-base">
-              {summary.round}회 자동 채점 완료 · {summary.gameCount}게임 확인 (이번 회차는 미당첨)
-            </p>
+            <>
+              <p className="break-keep text-sm font-bold text-slate-800 sm:text-base">
+                {summary.round}회 자동 채점 완료 · {summary.gameCount}게임 확인 (이번 회차는 미당첨)
+              </p>
+              {summary.best && summary.best.matches > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-600">최고 {summary.best.matches}개 일치</span>
+                  <GradedBallRow numbers={summary.best.numbers} draw={drawsByRound.get(summary.round)} size="sm" />
+                </div>
+              )}
+            </>
           )}
           <p className="text-xs text-slate-500">
             구매 {summary.gameCount}게임 · 구매 금액 {won(summary.totalCost)} · 순손익{' '}

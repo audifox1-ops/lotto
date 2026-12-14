@@ -5,6 +5,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Too
 import { sharesTo100 } from '@/lib/lotto/percent';
 import { COST_PER_GAME, MODE_LABEL, RANK_LABEL, SLOT_LABELS } from '@/lib/lotto/constants';
 import { gradeNumbers, prizeFor } from '@/lib/lotto/grading';
+import { matchHint } from '@/lib/lotto/graded';
 import {
   analyzeGame,
   coldSetBefore,
@@ -24,7 +25,7 @@ import { errorMessage, useData } from './DataProvider';
 import { ConfirmDialog } from './ConfirmDialog';
 import { QrScannerModal } from './QrScannerModal';
 import { PLAY_TYPE_LABEL, playTypeOfGame } from '@/lib/lotto/qr';
-import { Ball, Badge, BallRow, Button, Card, ErrorText, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
+import { Ball, Badge, BallRow, Button, Card, ErrorText, GradedBallRow, InfoTooltip, ProTag, SectionHeader, Stat } from './ui';
 import { LedgerCard } from './LedgerCard';
 import { WeeklyResultCard } from './WeeklyResultCard';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
@@ -51,30 +52,24 @@ function gradeTicket(ticket: PurchaseTicket, draw: Draw | undefined) {
   return { ranks, best: winning.length ? Math.min(...winning) : 0, prize };
 }
 
-type MarkKind = 'exact' | 'bonus' | 'near' | 'none';
-
-function MarkedBall({ n, kind }: { n: number; kind: MarkKind }) {
-  const ring =
-    kind === 'exact'
-      ? 'border-2 border-solid border-emerald-500'
-      : kind === 'bonus'
-        ? 'border-2 border-solid border-blue-500'
-        : kind === 'near'
-          ? 'border-2 border-dashed border-orange-500'
-          : 'border-2 border-transparent';
-  const title = kind === 'exact' ? '당첨 번호 일치' : kind === 'bonus' ? '보너스 번호 일치' : kind === 'near' ? '당첨 번호 ±1 근접' : '불일치';
+/** 채점 표시 범례. 같은 모양으로 실제 번호 옆에도 표시된다. */
+function GradeLegend() {
   return (
-    <span className={`inline-flex rounded-full p-0.5 ${ring}`} title={title}>
-      <Ball n={n} size="sm" />
-    </span>
+    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+      <span className="inline-flex items-center gap-1">
+        <span className="inline-block h-3 w-3 rounded-full border-2 border-emerald-500" />일치
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="inline-block h-3 w-3 rounded-full border-2 border-blue-500" />보너스 일치
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="inline-block h-3 w-3 rounded-full border-2 border-dashed border-orange-400" />±1 근접
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="inline-block h-3 w-3 rounded-full bg-slate-400 opacity-40" />불일치
+      </span>
+    </div>
   );
-}
-
-function markKind(n: number, draw: Draw, near: number[]): MarkKind {
-  if (draw.numbers.includes(n)) return 'exact';
-  if (n === draw.bonus) return 'bonus';
-  if (near.includes(n)) return 'near';
-  return 'none';
 }
 
 function TagBadges({ tags }: { tags: FailureTag[] }) {
@@ -340,8 +335,10 @@ function TicketList() {
         </select>
       </div>
       {message && <p className="text-xs text-slate-600">{message}</p>}
+      <GradeLegend />
       {visibleTickets.map((t) => {
-        const result = gradeTicket(t, drawsByRound.get(t.round));
+        const draw = drawsByRound.get(t.round);
+        const result = gradeTicket(t, draw);
         // 당첨 등수별 건수 요약 (예: "5등 1건 · 4등 1건")
         const tally = new Map<number, number>();
         result?.ranks.forEach((r) => {
@@ -370,16 +367,25 @@ function TicketList() {
               </p>
             </div>
 
-            {/* 게임 목록: A~E 슬롯 라벨 + 번호 공 */}
+            {/* 게임 목록: A~E 슬롯 라벨 + 번호 공. 맞은 번호는 선명하게, 나머지는 흐리게 */}
             <div className="space-y-2 px-4 py-3">
-              {t.games.map((g, i) => (
-                <div key={i} className="flex flex-wrap items-center gap-2">
-                  <span className="w-5 font-mono text-sm font-bold text-slate-700">{SLOT_LABELS[i % SLOT_LABELS.length]}</span>
-                  <BallRow numbers={g} size="sm" />
-                  {playTypeOfGame(t, i) && <Badge tone="slate">{PLAY_TYPE_LABEL[playTypeOfGame(t, i)!]}</Badge>}
-                  {result && <span className="text-xs text-slate-600">{RANK_LABEL[result.ranks[i]]}</span>}
-                </div>
-              ))}
+              {t.games.map((g, i) => {
+                const hint = draw ? matchHint(g, draw) : null;
+                const playType = playTypeOfGame(t, i);
+                return (
+                  <div key={i} className="flex flex-wrap items-center gap-2">
+                    <span className="w-5 font-mono text-sm font-bold text-slate-700">{SLOT_LABELS[i % SLOT_LABELS.length]}</span>
+                    <GradedBallRow numbers={g} draw={draw} size="sm" />
+                    {playType && <Badge tone="slate">{PLAY_TYPE_LABEL[playType]}</Badge>}
+                    {result && (
+                      <span className="text-xs text-slate-600">
+                        {RANK_LABEL[result.ranks[i]]}
+                        {hint && <span className="ml-1 text-slate-500">· {hint}</span>}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {/* 장 단위 결과 요약 */}
@@ -477,17 +483,14 @@ function PostmortemView() {
 
           <div className="space-y-2">
             <p className="text-sm font-semibold text-slate-700">게임별 당첨 번호 대조</p>
-            <div className="flex flex-wrap gap-3 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full border-2 border-emerald-500" />일치</span>
-              <span className="inline-flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full border-2 border-blue-500" />보너스 일치</span>
-              <span className="inline-flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full border-2 border-dashed border-orange-500" />±1 근접</span>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span>당첨 번호</span>
+            <GradeLegend />
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-900">
+                <span className="font-semibold">{draw.round}회 당첨 번호</span>
                 <BallRow numbers={draw.numbers} size="sm" />
-                <span>보너스</span>
+                <span className="font-semibold text-slate-500">+</span>
                 <Ball n={draw.bonus} size="sm" />
+                <span className="font-semibold">보너스</span>
               </div>
             </div>
             <div className="space-y-2">
@@ -503,11 +506,7 @@ function PostmortemView() {
                       </>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    {g.numbers.map((n) => (
-                      <MarkedBall key={n} n={n} kind={g.diag ? markKind(n, draw, g.diag.nearMiss) : 'none'} />
-                    ))}
-                  </div>
+                  <GradedBallRow numbers={g.numbers} draw={draw} near={g.diag?.nearMiss} size="sm" />
                   {g.diag && g.diag.rank === 0 && (
                     <div className="mt-2">
                       <TagBadges tags={g.diag.tags} />
