@@ -2,25 +2,36 @@
 
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { TICKET_SOURCE_LABEL } from '@/lib/lotto/feedback';
+import { TICKET_SOURCE_LABEL, validateGame } from '@/lib/lotto/feedback';
+import { recognizeOnlineTicketImage, parseOnlineTicketText, MAX_ONLINE_ROUND } from '@/lib/lotto/onlineTicket';
 import { createScanGate, parseLottoQr, type ParsedReceipt, type ScanGate } from '@/lib/lotto/qr';
 import { errorMessage } from './DataProvider';
-import { Ball, Badge, Button, ErrorText } from './ui';
+import { Badge, Button, ErrorText } from './ui';
 
 type Tab = 'camera' | 'upload' | 'paste';
 
 const TAB_LABEL: Record<Tab, string> = {
   camera: '카메라 스캔',
-  upload: '영수증 사진 업로드',
-  paste: 'QR 주소 붙여넣기',
+  upload: '영수증·캡처 업로드',
+  paste: 'QR·텍스트 붙여넣기',
 };
 
-const SOURCE_TONE = { auto: 'slate', manual: 'blue', semi_auto: 'amber' } as const;
 const GAME_SOURCE_LABEL = { auto: '자동', manual: '수동', semi_auto: '반자동' } as const;
+const SOURCE_TONE = { auto: 'slate', manual: 'blue', semi_auto: 'amber' } as const;
 
 const MAX_CAMERA_WIDTH = 720;
 const MAX_IMAGE_SIDE = 1600;
 const VIBRATE_MS = 50;
+
+/** 확인 화면에서 직접 고칠 수 있는 형태 (입력 중 빈 칸을 허용하려고 문자열로 둔다) */
+interface EditableReceipt {
+  round: string;
+  games: string[][];
+}
+
+function toEditable(receipt: ParsedReceipt): EditableReceipt {
+  return { round: String(receipt.round), games: receipt.games.map((g) => g.map(String)) };
+}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -173,10 +184,13 @@ export interface QrScannerModalProps {
 export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps) {
   const [tab, setTab] = useState<Tab>('camera');
   const [receipt, setReceipt] = useState<ParsedReceipt | null>(null);
+  const [draft, setDraft] = useState<EditableReceipt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [scanKey, setScanKey] = useState(0);
   const [pasteText, setPasteText] = useState('');
+  const [ocrText, setOcrText] = useState<string | null>(null);
   const [continuous, setContinuous] = useState(true);
   const [savedCount, setSavedCount] = useState(0);
   const [lastMessage, setLastMessage] = useState<string | null>(null);
@@ -188,8 +202,10 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   useEffect(() => {
     if (!open) {
       setReceipt(null);
+      setDraft(null);
       setError(null);
       setPasteText('');
+      setOcrText(null);
       setScanKey(0);
       return;
     }
@@ -202,17 +218,37 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
 
   if (!open) return null;
 
-  /** QR 원문을 해석해 미리보기를 연다 (단일 모드·붙여넣기·사진). 실패하면 오류를 보여주고 입력 단계에 머문다. */
+  function showReceipt(next: ParsedReceipt) {
+    setReceipt(next);
+    setDraft(toEditable(next));
+    setError(null);
+  }
+
+  /** QR 원문을 해석해 미리보기를 연다 (단일 모드·사진). 실패하면 오류를 보여주고 입력 단계에 머문다. */
   function handleRaw(raw: string) {
     const result = parseLottoQr(raw);
     if (result.ok) {
-      setReceipt(result.receipt);
-      setError(null);
+      showReceipt(result.receipt);
     } else {
       setError(result.error);
       // 카메라는 다시 스캔할 수 있도록 재시작한다.
       setScanKey((k) => k + 1);
     }
+  }
+
+  /** 붙여넣은 글자: QR 주소를 먼저 보고, 아니면 온라인 티켓 글자로 읽는다. */
+  function handlePaste() {
+    const qr = parseLottoQr(pasteText);
+    if (qr.ok) {
+      showReceipt(qr.receipt);
+      return;
+    }
+    const online = parseOnlineTicketText(pasteText);
+    if (online.ok) {
+      showReceipt(online.receipt);
+      return;
+    }
+    setError(online.error);
   }
 
   /** 연속 모드에서 카메라 인식 결과를 처리한다. 모달은 닫지 않고, 같은 영수증은 한 번만 저장한다. */
@@ -255,27 +291,74 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   async function onFile(file: File | undefined) {
     if (!file) return;
     setError(null);
+    setOcrText(null);
     setBusy(true);
+    setBusyMessage('QR 코드를 찾는 중…');
     try {
       const raw = await decodeImageFile(file);
-      if (!raw) {
-        setError('영수증에서 QR 코드를 찾지 못했습니다. 밝은 곳에서 QR 이 선명하게 보이도록 다시 찍어 주세요.');
+      if (raw) {
+        handleRaw(raw);
         return;
       }
-      handleRaw(raw);
+      // QR 이 없는 온라인 구매 티켓 캡처: 번호를 OCR 로 읽는다.
+      const { text, result } = await recognizeOnlineTicketImage(file, { onStatus: setBusyMessage });
+      setOcrText(text.trim());
+      if (result.ok) {
+        showReceipt(result.receipt);
+      } else {
+        setError(result.error);
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setBusy(false);
+      setBusyMessage(null);
     }
+  }
+
+  function setDraftRound(value: string) {
+    setDraft((d) => (d ? { ...d, round: value.replace(/[^\d]/g, '').slice(0, 4) } : d));
+  }
+
+  function setDraftNumber(gameIndex: number, numberIndex: number, value: string) {
+    setDraft((d) => {
+      if (!d) return d;
+      const games = d.games.map((g, i) =>
+        i === gameIndex ? g.map((n, j) => (j === numberIndex ? value.replace(/[^\d]/g, '').slice(0, 2) : n)) : g,
+      );
+      return { ...d, games };
+    });
+  }
+
+  /** 수정한 미리보기를 저장 가능한 영수증으로 만든다. 잘못된 값이 있으면 오류 문구를 돌려준다. */
+  function buildEditedReceipt(): { receipt: ParsedReceipt } | { error: string } {
+    if (!receipt || !draft) return { error: '구매 내역이 없습니다.' };
+    const round = Number(draft.round);
+    if (!Number.isInteger(round) || round < 1 || round > MAX_ONLINE_ROUND) {
+      return { error: `회차는 1~${MAX_ONLINE_ROUND} 사이 숫자로 입력해 주세요.` };
+    }
+    const games: number[][] = [];
+    for (let i = 0; i < draft.games.length; i++) {
+      const numbers = draft.games[i].map((n) => Number(n));
+      const problem = validateGame(numbers);
+      if (problem) return { error: `게임 ${i + 1}: ${problem}` };
+      games.push([...numbers].sort((a, b) => a - b));
+    }
+    if (games.length === 0) return { error: '게임이 없습니다.' };
+    return { receipt: { ...receipt, round, games } };
   }
 
   async function onSave() {
     if (!receipt) return;
+    const built = buildEditedReceipt();
+    if ('error' in built) {
+      setError(built.error);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await onConfirm(receipt);
+      await onConfirm(built.receipt);
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -285,43 +368,80 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="동행복권 QR 구매 내역 입력" className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-3">
+    <div role="dialog" aria-modal="true" aria-label="동행복권 영수증·온라인 티켓 입력" className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-3">
       <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-xl sm:max-h-[90vh] sm:rounded-2xl sm:p-5">
         <div aria-hidden="true" className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-300 sm:hidden" />
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-base font-bold text-slate-900">동행복권 영수증 QR 입력</h3>
+          <h3 className="text-base font-bold text-slate-900">동행복권 영수증·온라인 티켓 입력</h3>
           <button type="button" onClick={onClose} className="min-h-[44px] min-w-[44px] touch-manipulation rounded-lg px-3 py-2 text-sm text-slate-500 hover:bg-slate-100">
             닫기 ✕
           </button>
         </div>
 
-        {receipt ? (
+        {receipt && draft ? (
           <div className="space-y-3">
-            <p className="text-sm text-slate-700">
-              <strong>{receipt.round}회</strong> 구매 내역 {receipt.games.length}게임 · 출처{' '}
-              <Badge tone="blue">{TICKET_SOURCE_LABEL[receipt.source]}</Badge>
-            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700">
+              <label className="flex items-center gap-1">
+                <span>회차</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="회차"
+                  value={draft.round}
+                  onChange={(e) => setDraftRound(e.target.value)}
+                  className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right text-sm font-bold text-slate-900"
+                />
+                <span>회</span>
+              </label>
+              <span>
+                {draft.games.length}게임 · 출처 <Badge tone="blue">{TICKET_SOURCE_LABEL[receipt.source]}</Badge>
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">인식이 틀렸으면 숫자를 눌러 직접 고친 뒤 저장하세요.</p>
+            {receipt.warnings?.map((w, i) => (
+              <p key={i} className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                {w}
+              </p>
+            ))}
             <div className="space-y-2">
-              {receipt.games.map((g, i) => (
-                <div key={i} className="rounded-xl border border-slate-200 p-3">
-                  <div className="mb-2 flex items-center gap-2 text-xs">
-                    <span className="font-semibold">게임 {i + 1}</span>
-                    <Badge tone={SOURCE_TONE[receipt.gameSources[i]]}>{GAME_SOURCE_LABEL[receipt.gameSources[i]]}</Badge>
+              {draft.games.map((numbers, i) => {
+                const source = receipt.gameSources[i] ?? 'manual';
+                return (
+                  <div key={i} className="rounded-xl border border-slate-200 p-3">
+                    <div className="mb-2 flex items-center gap-2 text-xs">
+                      <span className="font-semibold">게임 {i + 1}</span>
+                      <Badge tone={SOURCE_TONE[source]}>{GAME_SOURCE_LABEL[source]}</Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {numbers.map((n, j) => (
+                        <input
+                          key={j}
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`게임 ${i + 1} ${j + 1}번째 번호`}
+                          value={n}
+                          onChange={(e) => setDraftNumber(i, j, e.target.value)}
+                          className="h-10 w-10 rounded-full border border-slate-300 text-center text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    {g.map((n) => (
-                      <Ball key={n} n={n} size="sm" />
-                    ))}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             {error && <ErrorText>{error}</ErrorText>}
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={onSave} disabled={busy}>
                 {busy ? '저장 중…' : '구매 내역에 저장'}
               </Button>
-              <Button onClick={() => setReceipt(null)} disabled={busy}>
+              <Button
+                onClick={() => {
+                  setReceipt(null);
+                  setDraft(null);
+                  setError(null);
+                }}
+                disabled={busy}
+              >
                 다시 입력
               </Button>
             </div>
@@ -388,12 +508,13 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
             {tab === 'upload' && (
               <div className="space-y-2">
                 <label className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-slate-300 p-6 text-center text-sm text-slate-600">
-                  <span className="font-semibold">영수증 사진 선택 또는 촬영</span>
-                  <span className="text-xs text-slate-500">모바일에서는 바로 촬영할 수 있습니다. 데스크톱에서는 저장된 사진을 고르세요.</span>
+                  <span className="font-semibold">영수증 사진 또는 온라인 티켓 캡처 선택</span>
+                  <span className="text-xs text-slate-500">
+                    종이 영수증은 QR 로, 온라인 구매 티켓(로또6/45 티켓 보기)은 화면 캡처로 등록합니다.
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
-                    capture="environment"
                     disabled={busy}
                     onChange={(e) => {
                       void onFile(e.target.files?.[0]);
@@ -402,28 +523,38 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
                     className="text-sm"
                   />
                 </label>
-                {busy && <p className="text-xs text-slate-500">QR 코드를 찾는 중…</p>}
+                {busy && <p role="status" className="text-xs font-semibold text-blue-700">{busyMessage ?? '사진을 읽는 중…'}</p>}
+                {ocrText !== null && ocrText.length === 0 && !busy && (
+                  <p className="text-xs text-slate-500">캡처에서 글자를 찾지 못했습니다. 티켓 번호 부분이 잘 보이게 다시 캡처해 주세요.</p>
+                )}
               </div>
             )}
 
             {tab === 'paste' && (
               <div className="space-y-2">
                 <p className="text-xs text-slate-500">
-                  스마트폰 카메라로 QR 을 인식해 복사한 주소(예: http://m.dhlottery.co.kr/?v=…)나 v 값을 붙여넣으세요.
+                  종이 영수증 QR 주소(예: http://m.dhlottery.co.kr/?v=…)나, 온라인 티켓 화면에서 복사한 글자(예: 1254회 / A 수동 11 21 32 36 41 44)를
+                  붙여넣으세요.
                 </p>
                 <textarea
-                  className="h-24 w-full rounded-lg border border-slate-300 p-2 text-sm"
+                  className="h-28 w-full rounded-lg border border-slate-300 p-2 text-sm"
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="http://m.dhlottery.co.kr/?v=1254q010203040506m070809101112s1314151617181234567890"
+                  placeholder={'http://m.dhlottery.co.kr/?v=1254q010203040506m070809101112\n또는\n1254회\nA 수동(낙첨) 11 21 32 36 41 44'}
                 />
-                <Button variant="primary" onClick={() => handleRaw(pasteText)} disabled={pasteText.trim() === ''}>
-                  주소 해석
+                <Button variant="primary" onClick={handlePaste} disabled={pasteText.trim() === ''}>
+                  해석
                 </Button>
               </div>
             )}
 
             {error && <ErrorText>{error}</ErrorText>}
+            {ocrText !== null && ocrText.length > 0 && !receipt && tab === 'upload' && (
+              <details className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <summary className="cursor-pointer font-semibold">읽은 글자 보기</summary>
+                <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]">{ocrText}</pre>
+              </details>
+            )}
           </div>
         )}
       </div>

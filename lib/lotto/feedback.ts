@@ -125,6 +125,21 @@ export function normalizeGames(games: number[][]): { games: number[][]; errors: 
 }
 
 /** 여러 줄 텍스트 붙여넣기 파싱. 한 줄이 한 게임이며 쉼표나 공백으로 구분한다. */
+/**
+ * 붙여넣은 한 줄에서 번호만 남긴다.
+ * 영수증·온라인 티켓에서 복사한 "A 수동(낙첨) 11 21 32 36 41 44" 처럼
+ * 게임 이름표(A~E)와 한글·괄호가 붙어 있어도 번호 6개를 읽는다.
+ */
+function numbersInGamesLine(line: string): number[] {
+  return line
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ') // "(낙첨)", "(5등)" 같은 상태 괄호
+    .replace(/^\s*[A-Ea-e](?=[\s:.-]|[^\d])/, ' ')
+    .replace(/[^\d\s,]+/g, ' ')
+    .split(/[\s,]+/)
+    .filter((s) => s.length > 0)
+    .map((s) => Number(s));
+}
+
 export function parseGamesText(text: string): { games: number[][]; errors: string[] } {
   const games: number[][] = [];
   const errors: string[] = [];
@@ -133,10 +148,7 @@ export function parseGamesText(text: string): { games: number[][]; errors: strin
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
     .forEach((line, i) => {
-      const nums = line
-        .split(/[\s,]+/)
-        .filter((s) => s.length > 0)
-        .map((s) => Number(s));
+      const nums = numbersInGamesLine(line);
       const problem = validateGame(nums);
       if (problem) errors.push(`${i + 1}번째 줄: ${problem}`);
       else games.push([...nums].sort((a, b) => a - b));

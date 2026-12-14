@@ -45,6 +45,8 @@ export interface ParsedReceipt {
   gameSources: GameSource[];
   /** 게임별 구매 방식 (화면 배지용). gameSources 와 항상 같은 길이·순서이다. */
   playTypes: PlayType[];
+  /** 일부만 읽힌 줄 등 사용자가 확인해야 할 안내 (온라인 캡처 인식에서만 채워진다) */
+  warnings?: string[];
 }
 
 export type ParseResult = { ok: true; receipt: ParsedReceipt } | { ok: false; error: string };
