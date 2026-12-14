@@ -57,7 +57,7 @@ import { SpaceExplorerBar } from './SpaceExplorerBar';
 import { buildReceiptInputs, gameKey, registeredGameKeys } from '@/lib/lotto/feedback';
 import type { FilterConfig, GameResult, Mode, ModeParams, TicketSource } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
-import { Badge, BallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, ProTag, useToast } from './ui';
+import { Badge, BigBallRow, Button, Card, copyText, downloadBlob, ErrorText, InfoTooltip, useToast } from './ui';
 import { MarkingModeModal, type MarkingSlip } from './MarkingModeModal';
 import { SlipShareModal, type SlipShareSource } from './SlipShareModal';
 import { canAccessFeature, getActivePlanStatus } from '@/lib/plan';
@@ -209,7 +209,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const [slotSlips, setSlotSlips] = useState<Slip<ShownGame>[] | null>(null);
   const [generatedAt, setGeneratedAt] = useState<Date | null>(null);
   const [explainOpen, setExplainOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState<Set<number>>(new Set());
   const results = useMemo<ShownGame[] | null>(() => {
     if (!slotSlips) return null;
     const flat = flattenActiveGames(slotSlips);
@@ -223,6 +222,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
   const [runError, setRunError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  /* 조건 설정 접이식: 고정수·제외수·희석 회피가 처음 생길 때 한 번 펼친다. */
+  const [conditionsOpen, setConditionsOpen] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [shareSlip, setShareSlip] = useState(1);
   const [omrPreview, setOmrPreview] = useState<{ slip: number; url: string } | null>(null);
@@ -272,14 +273,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     }
   }, [fixed, excluded, engine, filters, antiCrowdOn, latestNumbers]);
   const withProofLine = (text: string) => (proof ? `${text}\n무결성 코드 ${proof.code} (${proof.createdAtKst})` : text);
-  function toggleNote(i: number) {
-    setNoteOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(i)) next.delete(i);
-      else next.add(i);
-      return next;
-    });
-  }
   function noteLines(g: ShownGame): string[] {
     const e = explainGame({ numbers: g.numbers, slotLabel: g.slotLabel, roleLabel: g.roleLabel, origin: g.origin }, latestNumbers);
     return [e.role, e.structure, e.rarity];
@@ -439,6 +432,12 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     if (budgetKrw > planStatus.policy.maxBudgetKrw) setBudgetKrw(planStatus.policy.maxBudgetKrw);
   }, [budgetKrw, planStatus.policy.maxBudgetKrw]);
 
+  /* 조건이 처음 생기면 조건 설정 접이식을 펼쳐 둔다 (이후 사용자가 직접 접고 펴는 것을 존중). */
+  const hasConditions = fixed.length > 0 || excluded.length > 0 || antiCrowdOn;
+  useEffect(() => {
+    if (hasConditions) setConditionsOpen(true);
+  }, [hasConditions]);
+
   /* 공유 링크의 조합 중 번호 5개를 수동 설정의 고정수로 채운다 (token 이 바뀔 때마다 한 번). */
   useEffect(() => {
     if (!seed) return;
@@ -592,7 +591,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         setGeneratedAt(new Date());
         setExtractionNo(nonce);
         notify(`새로운 조합을 생성했습니다 · ${nonce}회차 추출`);
-        setNoteOpen(new Set());
         setUndoState(null);
         setResultEngine(next);
         setEngine(next);
@@ -600,6 +598,12 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         setCollapsed(new Set());
         setShareSlip(1);
         setPurchaseNotice(null);
+        // 좁은 화면에서는 결과 카드가 화면에 바로 들어오도록 한 번만 부드럽게 스크롤한다.
+        if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
+          window.setTimeout(() => {
+            document.getElementById('recommend-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 120);
+        }
       } catch (e) {
         setSlotSlips(null);
         setUndoState(null);
@@ -821,11 +825,461 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         </div>
       </Card>
 
-      {plan && <AutoReport plan={plan} profileRounds={profile?.roundsUsed ?? 0} />}
+      {/* 2. 추천 결과: 예산·추천 버튼 바로 아래에 둔다. 긴 조건 폼과 리포트는 이 카드 뒤로 접어 둔다. */}
+      {(results || undoState) && (
+        <Card
+          id="recommend-result"
+          className="scroll-mt-2 !px-2 sm:!px-6"
+          title={`추천 결과 · ${target}회 · ${(results ?? []).length}게임 · ${slips.length}장`}
+          action={<Badge tone="blue">{resultLabel}</Badge>}
+        >
+          {/* 마킹이 먼저: 큰 버튼 하나로 현장 마킹 모드를 열고, 나머지 도구는 아래 접이식에 둔다. */}
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              className="min-h-[52px] w-full px-4 text-base sm:w-auto sm:px-6"
+              onClick={() => openMarkingMode(null)}
+              disabled={!markingAllowed}
+              title={markingAllowed ? '복권방에서 화면을 보며 용지에 마킹합니다' : 'Pro 요금제에서 사용할 수 있습니다'}
+            >
+              🎯 현장 마킹 모드
+            </Button>
+            <span className="flex w-full gap-2 sm:w-auto">
+              <Button className="min-h-[48px] flex-1 sm:flex-none" onClick={onSave} disabled={!store}>
+                보관함 저장
+              </Button>
+              <Button className="min-h-[48px] flex-1 sm:flex-none" onClick={() => setPicker({ kind: 'add' })}>
+                + 내 번호
+              </Button>
+            </span>
+          </div>
 
-      {/* 2. 조건 설정 (선택) */}
-      <Card title="조건 설정" action={<Badge tone="slate">선택</Badge>}>
-        <div className="space-y-4">
+          {undoState && (
+            <div role="status" className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 shadow-sm">
+              <span>{undoState.message}</span>
+              <Button onClick={undoDelete}>↩ 삭제 취소</Button>
+            </div>
+          )}
+
+          {(slotSlips ?? []).length === 0 && (
+            <p className="mb-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600">
+              모든 게임을 비웠습니다. [+ 내 번호 추가]로 직접 넣거나 삭제 취소로 되돌릴 수 있어요.
+            </p>
+          )}
+
+          {/* 용지 빠른 이동 · 전체 펼치기 */}
+          {slips.length > 1 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+              {slips.map((s) => (
+                <a key={s.slipIndex} href={`#slip-${s.slipIndex}`} className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-700 hover:bg-slate-100">
+                  {s.slipIndex}장
+                </a>
+              ))}
+              <Button onClick={() => setCollapsed(new Set())}>전체 펼치기</Button>
+              <Button onClick={() => setCollapsed(new Set(slips.map((s) => s.slipIndex)))}>전체 접기</Button>
+            </div>
+          )}
+
+          {/* 용지별 게임 카드: 슬롯 글자(A~E)와 큰 번호만 남기고 지표는 카드마다 접어 둔다. */}
+          <div className="space-y-3">
+            {slotCards.map((slip) => {
+              const slipRegistered = slip.indices.every((i) => registeredIndices.has(i));
+              const selectableHere = slip.indices.filter((i) => !registeredIndices.has(i));
+              const slipSelected = selectableHere.length > 0 && selectableHere.every((i) => selected.has(i));
+              const isCollapsed = collapsed.has(slip.slipIndex);
+              return (
+                <section key={slip.slipIndex} id={`slip-${slip.slipIndex}`} className="scroll-mt-14 rounded-2xl border-2 border-slate-300 bg-white p-1.5 sm:p-3">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5"
+                        aria-label={`${slip.slipIndex}장 ${slip.indices.length}게임 선택`}
+                        checked={slipSelected}
+                        disabled={selectableHere.length === 0}
+                        onChange={() => toggleSlipSelection(slip.indices, registeredIndices)}
+                      />
+                      {slip.slipIndex}장 · {slip.indices.length}게임
+                      <span className="font-medium text-slate-500">({won(slip.indices.length * COST_PER_GAME)})</span>
+                    </label>
+                    {slipRegistered ? <Badge tone="green">등록 완료</Badge> : null}
+                    <Button
+                      className="ml-auto min-h-[36px] px-2 text-xs"
+                      onClick={() =>
+                        setCollapsed((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(slip.slipIndex)) next.delete(slip.slipIndex);
+                          else next.add(slip.slipIndex);
+                          return next;
+                        })
+                      }
+                    >
+                      {isCollapsed ? '펼치기' : '접기'}
+                    </Button>
+                  </div>
+
+                  {!isCollapsed && (
+                    <div className="space-y-2">
+                      <details className="rounded-xl border border-slate-200 bg-slate-50/60">
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+                          <span>용지 도구 (마킹·공유·OMR·등록·삭제)</span>
+                          <span aria-hidden="true" className="text-slate-400">▾</span>
+                        </summary>
+                        <div className="flex flex-wrap gap-2 border-t border-slate-200/70 px-2.5 py-2">
+                          <Button
+                            variant="primary"
+                            className="min-h-[36px] px-2 text-xs"
+                            onClick={() => openMarkingMode(slip.slipIndex)}
+                            disabled={!markingAllowed}
+                            title={markingAllowed ? `${slip.slipIndex}장부터 마킹합니다` : 'Pro 요금제에서 사용할 수 있습니다'}
+                          >
+                            이 용지부터 마킹
+                          </Button>
+                          <Button className="min-h-[36px] px-2 text-xs" onClick={() => openSlipShare(slip.slipIndex)}>
+                            용지 공유
+                          </Button>
+                          <Button className="min-h-[36px] px-2 text-xs" onClick={() => showOmr(slip.slipIndex)}>
+                            이 용지 OMR 보기
+                          </Button>
+                          <Button
+                            className="min-h-[36px] px-2 text-xs"
+                            onClick={() => registerIndices(selectableHere)}
+                            disabled={purchaseBusy || selectableHere.length === 0}
+                          >
+                            이 용지 1장 구매 등록
+                          </Button>
+                          <Button variant="danger" className="min-h-[36px] px-2 text-xs" onClick={() => deleteSlip(slip.slipIndex)}>
+                            이 용지 삭제
+                          </Button>
+                        </div>
+                      </details>
+
+                      {slip.cells.map((cell) => {
+                        if (!cell.game || cell.index < 0) {
+                          return (
+                            <div
+                              key={`empty-${slip.slipIndex}-${cell.slot}`}
+                              className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3"
+                            >
+                              <Badge tone="slate">{cell.slotLabel} · 비어 있음 (건너뛰기)</Badge>
+                              <span className="ml-auto">
+                                <Button onClick={() => setPicker({ kind: 'slot', slipIndex: slip.slipIndex, slotIndex: cell.slot })}>
+                                  + 내 번호 채우기
+                                </Button>
+                              </span>
+                            </div>
+                          );
+                        }
+                        const g = cell.game;
+                        const i = cell.index;
+                        const m = gameMetrics(g.numbers);
+                        const ac = scoreAntiCrowd(g.numbers, latestNumbers);
+                        const registered = registeredIndices.has(i);
+                        return (
+                          <div
+                            key={i}
+                            className={`rounded-2xl border-2 px-2 py-2 transition sm:px-3 ${
+                              selected.has(i) ? 'border-blue-500 bg-blue-50/40' : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            {/* 눈에 들어오는 것은 슬롯 글자와 큰 번호뿐. 나머지 지표는 아래 [분석 상세 보기]에 둔다. */}
+                            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                              <span
+                                aria-hidden="true"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-sm font-black text-white"
+                              >
+                                {g.slotLabel}
+                              </span>
+                              <span className="sr-only">슬롯 {g.slotLabel}</span>
+                              {g.relaxLevel > 0 && <Badge tone="amber">조건 완화 {g.relaxLevel}단계</Badge>}
+                              {registered && <Badge tone="green">등록됨</Badge>}
+                              <label className="ml-auto flex select-none items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-700">
+                                <input
+                                  type="checkbox"
+                                  className="h-5 w-5"
+                                  aria-label={`${g.slipIndex}장 ${g.slotLabel} 게임 선택`}
+                                  checked={selected.has(i)}
+                                  disabled={registered}
+                                  onChange={() => toggleSelected(i)}
+                                />
+                                선택
+                              </label>
+                            </div>
+
+                            <BigBallRow numbers={g.numbers} />
+
+                            <details className="group mt-2 rounded-xl bg-slate-50/80">
+                              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+                                <span>분석 상세 보기 · 수정</span>
+                                <span aria-hidden="true" className="text-slate-400 transition group-open:rotate-180">
+                                  ▾
+                                </span>
+                              </summary>
+                              <div className="space-y-2 border-t border-slate-200/70 px-2.5 py-2 text-xs text-slate-600">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {g.roleLabel && <Badge tone="blue">{g.roleLabel}</Badge>}
+                                  {g.relaxLevel === 0 && <Badge tone="green">모든 조건 충족</Badge>}
+                                  <Badge tone={ac.grade === '희소 우수' ? 'green' : ac.grade === '보통' ? 'slate' : 'red'}>
+                                    {ac.grade} {ac.score}점
+                                  </Badge>
+                                  <InfoTooltip title="희소 점수 (Anti-Crowd)" text={termHelp('희소 점수 (Anti-Crowd)')} />
+                                </div>
+                                <p>
+                                  합 {m.sum} · 홀{m.odd}:짝{m.even} · 저{m.low}:고{m.high} · AC {m.ac} · 연번 {m.consecutive}쌍
+                                </p>
+                                {g.rationale && <p className="text-slate-500">근거: {g.rationale}</p>}
+                                <ul className="space-y-1 rounded-lg bg-white p-2 text-slate-700">
+                                  {noteLines(g).map((line) => (
+                                    <li key={line}>{line}</li>
+                                  ))}
+                                </ul>
+                                {g.violations.length > 0 && (
+                                  <p className="font-semibold text-rose-600">
+                                    max_iter 안에 조건을 만족하지 못해 위반이 가장 적은 조합입니다: {g.violations.join(', ')}
+                                  </p>
+                                )}
+                                {g.warnings.map((w) => (
+                                  <p key={w} className="text-amber-700">
+                                    ⓘ {w}
+                                  </p>
+                                ))}
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  <Button
+                                    className="min-h-[36px] px-2 text-xs"
+                                    onClick={() => setPicker({ kind: 'edit', slipIndex: slip.slipIndex, slotIndex: cell.slot, game: g })}
+                                  >
+                                    수정
+                                  </Button>
+                                  <Button
+                                    variant="danger"
+                                    className="min-h-[36px] px-2 text-xs"
+                                    onClick={() => deleteSlot(slip.slipIndex, cell.slot)}
+                                  >
+                                    삭제
+                                  </Button>
+                                  {registered ? (
+                                    <Badge tone="amber">이미 구매 기록에 있는 조합 ({purchaseTarget}회)</Badge>
+                                  ) : (
+                                    <Button className="min-h-[36px] px-2 text-xs" onClick={() => registerIndices([i])} disabled={purchaseBusy}>
+                                      구매 등록
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            </details>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+
+          {/* 구매 등록 · 온라인 구매: 번호를 다 본 뒤에 쓰는 도구라 접어 둔다. */}
+          <details className="group mt-3 rounded-xl border border-blue-200 bg-blue-50/50">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-bold text-blue-900 [&::-webkit-details-marker]:hidden">
+              <span>구매 등록 · 동행복권 온라인 구매</span>
+              <span aria-hidden="true" className="text-blue-700 transition group-open:rotate-180">
+                ▾
+              </span>
+            </summary>
+            <div className="space-y-3 border-t border-blue-200/70 p-3">
+              {/* 동행복권 바로 구매 (온라인 구매 가능 시간·5게임 한도 한 줄 안내) */}
+              {(results ?? []).length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 via-amber-50/70 to-white p-3">
+                  <a
+                    href={buyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-amber-500/25 transition active:scale-[0.99] sm:inline-flex sm:w-auto"
+                  >
+                    <span aria-hidden="true">🎟️</span>
+                    동행복권 바로 구매
+                    <span aria-hidden="true" className="text-[11px] opacity-80">
+                      ↗
+                    </span>
+                  </a>
+                  <p className="mt-2 text-xs font-semibold leading-relaxed text-amber-900">
+                    {buyStatus ? buyStatus.label : '평일 06~24시 모바일 구매 · 주말은 PC·판매점'}
+                  </p>
+                  {onlineNote && (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="text-xs font-semibold leading-relaxed text-amber-900">{onlineNote}</p>
+                      <Button className="min-h-[32px] px-2 py-1 text-xs" onClick={onCopyOnlineGames}>
+                        앞 5게임 복사
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {resultAdaptive && (
+                <p className="text-xs text-emerald-800">
+                  ✓ 누적 학습 보정 적용됨 · {resultEngine === 'auto' ? '자율 분석 계획에 반영' : '수동 설정'}
+                </p>
+              )}
+
+              {/* 구매 등록 바 */}
+              <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="space-y-1 text-sm">
+                    <span className="block font-semibold text-slate-700">구매 회차</span>
+                    <select
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                      value={purchaseTarget}
+                      onChange={(e) => setPurchaseRound(Number(e.target.value))}
+                    >
+                      {roundOptions.map((r) => (
+                        <option key={r} value={r}>
+                          {r}회{r > latestRound ? ' (추첨 대기)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex-1 space-y-1 text-sm">
+                    <span className="block font-semibold text-slate-700">구매 메모 (선택)</span>
+                    <input
+                      className="w-full min-w-[12rem] rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                      value={purchaseMemo}
+                      onChange={(e) => setPurchaseMemo(e.target.value)}
+                      placeholder="예: 집 앞 판매점"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    disabled={purchaseBusy || selected.size === 0}
+                    onClick={() => registerIndices([...selected])}
+                  >
+                    {purchaseBusy
+                      ? '등록 중…'
+                      : `선택한 ${selected.size}게임 · ${Math.ceil(selected.size / SLIP_GAMES)}장 영수증 분할 등록 (${won(selected.size * COST_PER_GAME)})`}
+                  </Button>
+                  <Button onClick={() => setSelected(new Set((results ?? []).map((_, i) => i).filter((i) => !registeredIndices.has(i))))}>
+                    전체 선택
+                  </Button>
+                  <Button onClick={() => setSelected(new Set())}>선택 해제</Button>
+                  <span className="text-xs text-slate-600">
+                    출처 {resultLabel} · 모드 {resultMode} · 1게임 {won(COST_PER_GAME)}
+                  </span>
+                </div>
+                {purchaseNotice && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className={purchaseNotice.tone === 'ok' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{purchaseNotice.text}</span>
+                    {purchaseNotice.tone === 'ok' && onOpenFeedback && <Button onClick={onOpenFeedback}>구매 복기 & 학습 탭으로 이동</Button>}
+                  </div>
+                )}
+              </div>
+            </div>
+          </details>
+
+          {/* 공유 · 내보내기 · 용지 이미지: 가끔 쓰는 버튼을 모아 접어 둔다. */}
+          <details className="group mt-3 rounded-xl border border-slate-200">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-bold text-slate-800 [&::-webkit-details-marker]:hidden">
+              <span>공유 · 내보내기 · 용지 이미지</span>
+              <span aria-hidden="true" className="text-slate-400 transition group-open:rotate-180">
+                ▾
+              </span>
+            </summary>
+            <div className="space-y-3 border-t border-slate-200 p-3">
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => onCopy('memo')}>메모 복사</Button>
+                <Button onClick={() => onCopy('kakao')}>카카오톡 복사</Button>
+                <Button onClick={onShareKakao}>공유하기</Button>
+                <Button onClick={() => onCopy('link')}>공유 링크</Button>
+                <Button onClick={() => onDownload('xlsx')}>xlsx</Button>
+                <Button onClick={() => onDownload('txt')}>txt</Button>
+                <Button onClick={() => setSavedOpen(true)} aria-label={`보관함 열기, 저장 ${picks.length}건`}>
+                  보관함
+                  <span className="ml-1 rounded-full bg-slate-900 px-1.5 text-[11px] leading-5 text-white">{picks.length}</span>
+                </Button>
+                <Button variant="danger" onClick={deleteAllSlips} disabled={!results}>
+                  전체 삭제
+                </Button>
+              </div>
+
+              {/* 용지 PNG · OMR 미리보기 */}
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm">
+                <span className="font-semibold text-slate-700">용지 선택</span>
+                <select className="rounded-lg border border-slate-300 px-2 py-1 text-sm" value={shareSlip} onChange={(e) => setShareSlip(Number(e.target.value))}>
+                  {slips.map((s) => (
+                    <option key={s.slipIndex} value={s.slipIndex}>
+                      {s.slipIndex}장 ({s.indices.length}게임)
+                    </option>
+                  ))}
+                </select>
+                <Button onClick={() => onPng('card')}>결과 카드 PNG</Button>
+                <Button onClick={() => onPng('omr')}>OMR 가이드 PNG</Button>
+                <Button onClick={() => showOmr(shareSlip)}>OMR 미리보기</Button>
+                <Button variant="primary" onClick={() => openSlipShare(shareSlip)} disabled={slipShareSources.length === 0}>
+                  용지 이미지 공유
+                </Button>
+                {omrPreview && omrPreview.slip === shareSlip && (
+                  // 생성된 OMR 가이드 미리보기 (blob URL)
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={omrPreview.url} alt={`${shareSlip}장 OMR 가이드`} className="max-h-64 rounded-lg border border-slate-200" />
+                )}
+              </div>
+            </div>
+          </details>
+
+          {/* 분석 근거 · 무결성 코드 */}
+          {proof && (
+            <details className="group mt-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-bold text-emerald-900 [&::-webkit-details-marker]:hidden">
+                <span>분석 근거 · 무결성 코드</span>
+                <span aria-hidden="true" className="text-emerald-700 transition group-open:rotate-180">
+                  ▾
+                </span>
+              </summary>
+              <div className="space-y-2 border-t border-emerald-200/70 p-3">
+                {avgRarity !== null && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-900">
+                    <span>1~{latestRound.toLocaleString('ko-KR')}회 실측 데이터 반영</span>
+                    <span aria-hidden="true">·</span>
+                    <span>평균 희소 점수 {avgRarity.toFixed(0)}점</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{generatedBeforeDraw ? '추첨 전 생성 기록 완료' : '생성 기록 완료 (추첨 이후 생성)'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{extractionNo}회차 추출</span>
+                  </div>
+                )}
+                <p className="text-xs text-slate-600">
+                  무결성 코드 <span className="font-mono font-semibold text-slate-800">{proof.code}</span> · 생성 {proof.createdAtKst} · 조합을 고치면 코드도 달라집니다.
+                </p>
+                <Button onClick={() => setExplainOpen(true)}>어떻게 추출됐나요?</Button>
+              </div>
+            </details>
+          )}
+
+          <p className="mt-3 text-xs text-slate-500">
+            로또는 매 회차 독립 추첨입니다. 이 결과는 통계 조건을 맞춘 참고용 조합이며 당첨을 보장하지 않습니다.
+          </p>
+        </Card>
+      )}
+
+      {/* 3. 조건 설정 (선택): 결과를 가리지 않도록 접어 둔다. 고정수·제외수를 넣으면 자동으로 펼친다. */}
+      <details
+        open={conditionsOpen}
+        onToggle={(e) => setConditionsOpen(e.currentTarget.open)}
+        className="group rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-slate-800 [&::-webkit-details-marker]:hidden">
+          <span className="flex flex-wrap items-center gap-2">
+            고정수·제외수 및 조건 설정
+            <Badge tone="slate">선택</Badge>
+            {fixed.length > 0 && <Badge tone="blue">고정수 {fixed.length}개</Badge>}
+            {excluded.length > 0 && <Badge tone="amber">제외수 {excluded.length}개</Badge>}
+            {antiCrowdOn && <Badge tone="green">희석 회피</Badge>}
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-slate-400 transition group-open:rotate-180">
+            ▾
+          </span>
+        </summary>
+        <div className="mt-4 space-y-4">
           <PresetBar
             draws={draws}
             fixed={fixed}
@@ -878,9 +1332,11 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             <span className="text-xs font-normal text-slate-500">대중이 많이 고르는 패턴을 자동으로 피합니다</span>
           </label>
         </div>
-      </Card>
+      </details>
 
-      {/* 3. 고급 설정 (수동, 접힘) */}
+      {plan && <AutoReport plan={plan} profileRounds={profile?.roundsUsed ?? 0} />}
+
+      {/* 4. 고급 설정 (수동, 접힘) */}
       <details className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <summary className="cursor-pointer text-sm font-bold text-slate-800">고급 설정: 전략·가중치 직접 조정 (전문가용)</summary>
         <div className="mt-4 space-y-4">
@@ -1098,356 +1554,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             targetRound: target,
           })}
         />
-      )}
-
-      {/* 3. 결과 */}
-      {(results || undoState) && (
-        <Card
-          title={`추천 결과 · ${target}회 대상 · ${(results ?? []).length}게임 · ${slips.length}장`}
-          action={
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={() => setPicker({ kind: 'add' })}>+ 내 번호</Button>
-              <Button onClick={deleteAllSlips} disabled={!results}>전체 삭제</Button>
-              <span className="inline-flex items-center gap-1.5">
-                <Button
-                  variant="primary"
-                  onClick={() => openMarkingMode(null)}
-                  disabled={!markingAllowed}
-                  title={markingAllowed ? '복권방에서 화면을 보며 용지에 마킹합니다' : 'Pro 요금제에서 사용할 수 있습니다'}
-                >
-                  현장 마킹 모드
-                </Button>
-                <ProTag unlocked={markingAllowed} />
-              </span>
-              <Button onClick={() => onCopy('memo')}>메모 복사</Button>
-              <Button onClick={() => onCopy('kakao')}>카카오톡 복사</Button>
-              <Button onClick={onShareKakao}>공유하기</Button>
-              <Button onClick={() => onCopy('link')}>공유 링크</Button>
-              <Button variant="primary" onClick={onSave} disabled={!store}>
-                보관함 저장
-              </Button>
-              <Button onClick={() => setSavedOpen(true)} aria-label={`보관함 열기, 저장 ${picks.length}건`}>
-                보관함
-                <span className="ml-1 rounded-full bg-slate-900 px-1.5 text-[11px] leading-5 text-white">{picks.length}</span>
-              </Button>
-              <Button onClick={() => onDownload('xlsx')}>xlsx</Button>
-              <Button onClick={() => onDownload('txt')}>txt</Button>
-            </div>
-          }
-        >
-          {/* 동행복권 바로 구매 (온라인 구매 가능 시간·5게임 한도 한 줄 안내) */}
-          {(results ?? []).length > 0 && (
-            <div className="mb-3 rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 via-amber-50/70 to-white p-3">
-              <a
-                href={buyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-amber-500/25 transition active:scale-[0.99] sm:inline-flex sm:w-auto"
-              >
-                <span aria-hidden="true">🎟️</span>
-                동행복권 바로 구매
-                <span aria-hidden="true" className="text-[11px] opacity-80">
-                  ↗
-                </span>
-              </a>
-              <p className="mt-2 text-xs font-semibold leading-relaxed text-amber-900">
-                {buyStatus ? buyStatus.label : '평일 06~24시 모바일 구매 · 주말은 PC·판매점'}
-              </p>
-              {onlineNote && (
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="text-xs font-semibold leading-relaxed text-amber-900">{onlineNote}</p>
-                  <Button className="min-h-[32px] px-2 py-1 text-xs" onClick={onCopyOnlineGames}>
-                    앞 5게임 복사
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {resultAdaptive && (
-            <p className="mb-3 text-xs text-emerald-800">
-              ✓ 누적 학습 보정 적용됨 · {resultEngine === 'auto' ? '자율 분석 계획에 반영' : '수동 설정'}
-            </p>
-          )}
-
-          {avgRarity !== null && proof && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
-              <span>1~{latestRound.toLocaleString('ko-KR')}회 실측 데이터 반영</span>
-              <span aria-hidden="true">·</span>
-              <span>평균 희소 점수 {avgRarity.toFixed(0)}점</span>
-              <span aria-hidden="true">·</span>
-              <span>{generatedBeforeDraw ? '추첨 전 생성 기록 완료' : '생성 기록 완료 (추첨 이후 생성)'}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono">{proof.code}</span>
-              <span aria-hidden="true">·</span>
-              <span>{extractionNo}회차 추출</span>
-              <Button className="ml-auto" onClick={() => setExplainOpen(true)}>
-                어떻게 추출됐나요?
-              </Button>
-            </div>
-          )}
-
-          {undoState && (
-            <div role="status" className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 shadow-sm">
-              <span>{undoState.message}</span>
-              <Button onClick={undoDelete}>↩ 삭제 취소</Button>
-            </div>
-          )}
-
-          {(slotSlips ?? []).length === 0 && (
-            <p className="mb-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600">
-              모든 게임을 비웠습니다. [+ 내 번호 추가]로 직접 넣거나 삭제 취소로 되돌릴 수 있어요.
-            </p>
-          )}
-
-          {/* 용지 빠른 이동 · 전체 펼치기 */}
-          {slips.length > 1 && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-              {slips.map((s) => (
-                <a key={s.slipIndex} href={`#slip-${s.slipIndex}`} className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-700 hover:bg-slate-100">
-                  {s.slipIndex}장
-                </a>
-              ))}
-              <Button onClick={() => setCollapsed(new Set())}>전체 펼치기</Button>
-              <Button onClick={() => setCollapsed(new Set(slips.map((s) => s.slipIndex)))}>전체 접기</Button>
-            </div>
-          )}
-
-          {/* 구매 등록 바 */}
-          <div className="mb-3 space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1 text-sm">
-                <span className="block font-semibold text-slate-700">구매 회차</span>
-                <select
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                  value={purchaseTarget}
-                  onChange={(e) => setPurchaseRound(Number(e.target.value))}
-                >
-                  {roundOptions.map((r) => (
-                    <option key={r} value={r}>
-                      {r}회{r > latestRound ? ' (추첨 대기)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex-1 space-y-1 text-sm">
-                <span className="block font-semibold text-slate-700">구매 메모 (선택)</span>
-                <input
-                  className="w-full min-w-[12rem] rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                  value={purchaseMemo}
-                  onChange={(e) => setPurchaseMemo(e.target.value)}
-                  placeholder="예: 집 앞 판매점"
-                />
-              </label>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="primary"
-                disabled={purchaseBusy || selected.size === 0}
-                onClick={() => registerIndices([...selected])}
-              >
-                {purchaseBusy
-                  ? '등록 중…'
-                  : `선택한 ${selected.size}게임 · ${Math.ceil(selected.size / SLIP_GAMES)}장 영수증 분할 등록 (${won(selected.size * COST_PER_GAME)})`}
-              </Button>
-              <Button onClick={() => setSelected(new Set((results ?? []).map((_, i) => i).filter((i) => !registeredIndices.has(i))))}>
-                전체 선택
-              </Button>
-              <Button onClick={() => setSelected(new Set())}>선택 해제</Button>
-              <span className="text-xs text-slate-600">
-                출처 {resultLabel} · 모드 {resultMode} · 1게임 {won(COST_PER_GAME)}
-              </span>
-            </div>
-            {purchaseNotice && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className={purchaseNotice.tone === 'ok' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{purchaseNotice.text}</span>
-                {purchaseNotice.tone === 'ok' && onOpenFeedback && <Button onClick={onOpenFeedback}>구매 복기 & 학습 탭으로 이동</Button>}
-              </div>
-            )}
-          </div>
-
-          {/* 용지 PNG · OMR 미리보기 */}
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm">
-            <span className="font-semibold text-slate-700">용지 선택</span>
-            <select className="rounded-lg border border-slate-300 px-2 py-1 text-sm" value={shareSlip} onChange={(e) => setShareSlip(Number(e.target.value))}>
-              {slips.map((s) => (
-                <option key={s.slipIndex} value={s.slipIndex}>
-                  {s.slipIndex}장 ({s.indices.length}게임)
-                </option>
-              ))}
-            </select>
-            <Button onClick={() => onPng('card')}>결과 카드 PNG</Button>
-            <Button onClick={() => onPng('omr')}>OMR 가이드 PNG</Button>
-            <Button onClick={() => showOmr(shareSlip)}>OMR 미리보기</Button>
-            <Button variant="primary" onClick={() => openSlipShare(shareSlip)} disabled={slipShareSources.length === 0}>
-              용지 이미지 공유
-            </Button>
-            {omrPreview && omrPreview.slip === shareSlip && (
-              // 생성된 OMR 가이드 미리보기 (blob URL)
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={omrPreview.url} alt={`${shareSlip}장 OMR 가이드`} className="max-h-64 rounded-lg border border-slate-200" />
-            )}
-          </div>
-
-          <div className="space-y-4">
-            {slotCards.map((slip) => {
-              const slipRegistered = slip.indices.every((i) => registeredIndices.has(i));
-              const selectableHere = slip.indices.filter((i) => !registeredIndices.has(i));
-              const slipSelected = selectableHere.length > 0 && selectableHere.every((i) => selected.has(i));
-              const isCollapsed = collapsed.has(slip.slipIndex);
-              return (
-                <section key={slip.slipIndex} id={`slip-${slip.slipIndex}`} className="scroll-mt-4 rounded-2xl border-2 border-slate-300 bg-white p-3">
-                  <div className="mb-3 flex flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4"
-                        aria-label={`${slip.slipIndex}장 5게임 선택`}
-                        checked={slipSelected}
-                        disabled={selectableHere.length === 0}
-                        onChange={() => toggleSlipSelection(slip.indices, registeredIndices)}
-                      />
-                      이 용지 {slip.indices.length}게임 선택/해제
-                    </label>
-                    <span className="text-sm font-bold text-slate-800">
-                      {slip.slipIndex}장 · {slip.indices.length}게임 ({won(slip.indices.length * COST_PER_GAME)})
-                    </span>
-                    {slipRegistered ? (
-                      <Badge tone="green">1장 등록 완료</Badge>
-                    ) : null}
-                    <span className="ml-auto flex flex-wrap gap-2">
-                      <Button
-                        onClick={() => openMarkingMode(slip.slipIndex)}
-                        disabled={!markingAllowed}
-                        title={markingAllowed ? undefined : 'Pro 요금제에서 사용할 수 있습니다'}
-                      >
-                        현장 마킹
-                      </Button>
-                      <Button onClick={() => openSlipShare(slip.slipIndex)}>용지 공유</Button>
-                      <Button onClick={() => showOmr(slip.slipIndex)}>이 용지 OMR 보기</Button>
-                      <Button onClick={() => registerIndices(selectableHere)} disabled={purchaseBusy || selectableHere.length === 0}>
-                        이 용지 1장 구매 등록
-                      </Button>
-                      <Button onClick={() => setCollapsed((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(slip.slipIndex)) next.delete(slip.slipIndex);
-                        else next.add(slip.slipIndex);
-                        return next;
-                      })}>
-                        {isCollapsed ? '펼치기' : '접기'}
-                      </Button>
-                      <Button onClick={() => deleteSlip(slip.slipIndex)}>이 용지 삭제</Button>
-                    </span>
-                  </div>
-
-                  {!isCollapsed && (
-                    <div className="space-y-3">
-                      {slip.cells.map((cell) => {
-                        if (!cell.game || cell.index < 0) {
-                          return (
-                            <div
-                              key={`empty-${slip.slipIndex}-${cell.slot}`}
-                              className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3"
-                            >
-                              <Badge tone="slate">{cell.slotLabel} · 비어 있음 (건너뛰기)</Badge>
-                              <span className="ml-auto">
-                                <Button onClick={() => setPicker({ kind: 'slot', slipIndex: slip.slipIndex, slotIndex: cell.slot })}>
-                                  + 내 번호 채우기
-                                </Button>
-                              </span>
-                            </div>
-                          );
-                        }
-                        const g = cell.game;
-                        const i = cell.index;
-                        const m = gameMetrics(g.numbers);
-                        const ac = scoreAntiCrowd(g.numbers, latestNumbers);
-                        const registered = registeredIndices.has(i);
-                        return (
-                          <div key={i} className="rounded-xl border border-slate-200 p-3">
-                            <div className="mb-2 flex flex-wrap items-center gap-2">
-                              <input
-                                type="checkbox"
-                                className="h-4 w-4"
-                                aria-label={`${g.slipIndex}장 ${g.slotLabel} 게임 선택`}
-                                checked={selected.has(i)}
-                                disabled={registered}
-                                onChange={() => toggleSelected(i)}
-                              />
-                              <Badge tone="slate">슬롯 {g.slotLabel}</Badge>
-                              {g.roleLabel && <Badge tone="blue">{g.roleLabel}</Badge>}
-                              {g.relaxLevel === 0 ? (
-                                <Badge tone="green">모든 조건 충족</Badge>
-                              ) : (
-                                <Badge tone="amber">조건 완화 {g.relaxLevel}단계</Badge>
-                              )}
-                              <Badge tone={ac.grade === '희소 우수' ? 'green' : ac.grade === '보통' ? 'slate' : 'red'}>
-                                {ac.grade} {ac.score}점
-                              </Badge>
-                              <InfoTooltip title="희소 점수 (Anti-Crowd)" text={termHelp('희소 점수 (Anti-Crowd)')} />
-                              <span className="ml-auto flex flex-wrap items-center gap-2">
-                                <Button onClick={() => setPicker({ kind: 'edit', slipIndex: slip.slipIndex, slotIndex: cell.slot, game: g })}>
-                                  수정
-                                </Button>
-                                <Button onClick={() => deleteSlot(slip.slipIndex, cell.slot)}>삭제</Button>
-                                {registered ? (
-                                  <Badge tone="amber">이미 구매 기록에 있는 조합 ({purchaseTarget}회)</Badge>
-                                ) : (
-                                  <Button onClick={() => registerIndices([i])} disabled={purchaseBusy}>
-                                    구매 등록
-                                  </Button>
-                                )}
-                              </span>
-                            </div>
-                            <BallRow numbers={g.numbers} />
-                            <p className="mt-2 text-xs text-slate-600">
-                              합 {m.sum} · 홀{m.odd}:짝{m.even} · 저{m.low}:고{m.high} · AC {m.ac} · 연번 {m.consecutive}쌍
-                            </p>
-                            {g.rationale && <p className="mt-1 text-xs text-slate-500">근거: {g.rationale}</p>}
-                            <button
-                              type="button"
-                              aria-expanded={noteOpen.has(i)}
-                              onClick={() => toggleNote(i)}
-                              className="mt-1 min-h-[44px] text-xs font-semibold text-blue-700 underline decoration-dotted underline-offset-4"
-                            >
-                              [근거] {noteOpen.has(i) ? '접기' : '보기'}
-                            </button>
-                            {noteOpen.has(i) && (
-                              <ul className="mt-1 space-y-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-700">
-                                {noteLines(g).map((line) => (
-                                  <li key={line}>{line}</li>
-                                ))}
-                              </ul>
-                            )}
-                            {g.violations.length > 0 && (
-                              <p className="mt-1 text-xs font-semibold text-rose-600">
-                                max_iter 안에 조건을 만족하지 못해 위반이 가장 적은 조합입니다: {g.violations.join(', ')}
-                              </p>
-                            )}
-                            {g.warnings.map((w) => (
-                              <p key={w} className="mt-1 text-xs text-amber-700">
-                                ⓘ {w}
-                              </p>
-                            ))}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
-
-          {proof && (
-            <p className="mt-3 text-xs text-slate-500">
-              무결성 코드 <span className="font-mono font-semibold text-slate-700">{proof.code}</span> · 생성 {proof.createdAtKst} · 조합을 고치면 코드도 달라집니다.
-            </p>
-          )}
-          <p className="mt-3 text-xs text-slate-500">
-            로또는 매 회차 독립 추첨입니다. 이 결과는 통계 조건을 맞춘 참고용 조합이며 당첨을 보장하지 않습니다.
-          </p>
-        </Card>
       )}
 
       {toast}
