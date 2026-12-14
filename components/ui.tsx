@@ -1,9 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 import { ballColor } from '@/lib/lotto/constants';
 import { gradeMarks, GRADE_MARK_LABEL, type GradeMark } from '@/lib/lotto/graded';
 import type { Draw } from '@/lib/lotto/types';
+
+/**
+ * 공 표면: 왼쪽 위 광택(스페큘러 하이라이트)과 아래쪽 명암을 겹쳐 실제 로또 공처럼 보이게 한다.
+ * Ball 과 BigBallRow 가 같은 표면을 쓴다.
+ */
+const BALL_SURFACE: CSSProperties = {
+  backgroundImage:
+    'radial-gradient(circle at 30% 22%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.28) 16%, rgba(255,255,255,0) 38%), radial-gradient(circle at 72% 84%, rgba(15,23,42,0.24) 0%, rgba(15,23,42,0) 54%), linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0) 45%, rgba(15,23,42,0.10) 100%)',
+  boxShadow:
+    'inset 0 1px 1px rgba(255,255,255,0.7), inset 0 -3px 5px rgba(15,23,42,0.20), 0 1px 2px rgba(15,23,42,0.16), 0 3px 8px -2px rgba(15,23,42,0.24)',
+};
 
 /**
  * 공 한 개. 공식 색을 바탕으로 왼쪽 위 광택(스페큘러 하이라이트)과 아래쪽 명암을 겹쳐
@@ -15,17 +26,34 @@ export function Ball({ n, size = 'md', dim = false }: { n: number; size?: 'sm' |
   return (
     <span
       className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-bold text-slate-900 ${dims}`}
-      style={{
-        backgroundColor: ballColor(n),
-        backgroundImage:
-          'radial-gradient(circle at 30% 22%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.28) 16%, rgba(255,255,255,0) 38%), radial-gradient(circle at 72% 84%, rgba(15,23,42,0.24) 0%, rgba(15,23,42,0) 54%), linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0) 45%, rgba(15,23,42,0.10) 100%)',
-        boxShadow:
-          'inset 0 1px 1px rgba(255,255,255,0.7), inset 0 -3px 5px rgba(15,23,42,0.20), 0 1px 2px rgba(15,23,42,0.16), 0 3px 8px -2px rgba(15,23,42,0.24)',
-        opacity: dim ? 0.32 : 1,
-      }}
+      style={{ ...BALL_SURFACE, backgroundColor: ballColor(n), opacity: dim ? 0.32 : 1 }}
     >
       {String(n).padStart(2, '0')}
     </span>
+  );
+}
+
+/**
+ * 마킹용 큰 번호 줄. 6개가 항상 한 줄에 들어가도록 폭을 균등하게 나눈다.
+ * 360px 좁은 화면·큰 글씨 모드에서도 줄바꿈 없이 40px 안팎의 공이 유지되어,
+ * 복권 용지를 손에 들고 숫자를 대조하기 쉽다.
+ */
+export function BigBallRow({ numbers, className = '' }: { numbers: number[]; className?: string }) {
+  const label = numbers.map((n) => String(n).padStart(2, '0')).join(', ');
+  return (
+    <div role="list" aria-label={`번호 ${label}`} className={`grid w-full max-w-[26rem] grid-cols-6 gap-[3px] ${className}`}>
+      {numbers.map((n) => (
+        <span
+          key={n}
+          role="listitem"
+          aria-label={`${n}번`}
+          className="flex aspect-square w-full select-none items-center justify-center rounded-full text-[clamp(16px,5.2vw,20px)] font-black tabular-nums leading-none text-slate-900 sm:text-2xl"
+          style={{ ...BALL_SURFACE, backgroundColor: ballColor(n) }}
+        >
+          {String(n).padStart(2, '0')}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -197,14 +225,18 @@ export function Card({
   action,
   children,
   className = '',
+  id,
 }: {
   title?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** 화면 안에서 카드를 가리킬 이름 (예: 결과로 스크롤할 때) */
+  id?: string;
 }) {
   return (
     <section
+      id={id}
       className={`rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.07)] sm:p-6 ${className}`}
     >
       {(title || action) && (
