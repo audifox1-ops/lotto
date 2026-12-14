@@ -5,7 +5,7 @@ import { RANK_LABEL } from '@/lib/lotto/constants';
 import { renderWeeklyResultCard, sharePngOrDownload, shareTextOrCopy } from '@/lib/lotto/share';
 import { buildWeeklyResultSummary, formatWeeklyResultText } from '@/lib/lotto/weekly';
 import { useData } from './DataProvider';
-import { Badge, BallRow, Button, Card, copyText, Stat } from './ui';
+import { Badge, Button, Card, copyText, GradedBallRow, Stat } from './ui';
 
 const won = (krw: number) => `${Math.round(krw).toLocaleString('ko-KR')}원`;
 const signedWon = (krw: number) => `${krw >= 0 ? '+' : '−'}${Math.abs(Math.round(krw)).toLocaleString('ko-KR')}원`;
@@ -128,7 +128,7 @@ export function WeeklyResultCard() {
               베스트 게임 · {summary.best.matches}개 일치
               {summary.best.bonusHit ? ' + 보너스' : ''} · {RANK_LABEL[summary.best.rank]}
             </p>
-            <BallRow numbers={summary.best.numbers} size="sm" />
+            <GradedBallRow numbers={summary.best.numbers} draw={draw} size="sm" />
           </div>
         ) : null}
 

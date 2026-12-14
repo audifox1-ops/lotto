@@ -14,7 +14,7 @@ import { fetchNewDraws } from '@/lib/sync';
 import type { Draw } from '@/lib/lotto/types';
 import { errorMessage, useData } from './DataProvider';
 import { ConfirmDialog } from './ConfirmDialog';
-import { Badge, BallRow, Button, Card, ErrorText, SectionHeader, Stat, downloadBlob, useToast } from './ui';
+import { Badge, BallRow, Button, Card, ErrorText, GradedBallRow, SectionHeader, Stat, downloadBlob, useToast } from './ui';
 
 const INPUT = 'rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
 
@@ -216,7 +216,12 @@ function PickBoard() {
                   <td className="py-2 pr-3 font-semibold">{r.pick.targetRound}회</td>
                   <td className="py-2 pr-3">{r.pick.mode}</td>
                   <td className="py-2 pr-3">
-                    <BallRow numbers={r.pick.numbers} size="sm" />
+                    <GradedBallRow
+                      numbers={r.pick.numbers}
+                      draw={r.status === 'graded' ? drawsByRound.get(r.pick.targetRound) : undefined}
+                      size="sm"
+                      nowrap
+                    />
                   </td>
                   <td className="py-2 pr-3">
                     {r.status === 'pending' ? (

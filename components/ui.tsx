@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ballColor } from '@/lib/lotto/constants';
+import { gradeMarks, GRADE_MARK_LABEL, type GradeMark } from '@/lib/lotto/graded';
+import type { Draw } from '@/lib/lotto/types';
 
 /**
  * 공 한 개. 공식 색을 바탕으로 왼쪽 위 광택(스페큘러 하이라이트)과 아래쪽 명암을 겹쳐
@@ -32,6 +34,60 @@ export function BallRow({ numbers, size, dimNumbers }: { numbers: number[]; size
     <div className="ball-row">
       {numbers.map((n) => (
         <Ball key={n} n={n} size={size} dim={dimNumbers ? !dimNumbers.includes(n) : false} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 채점 표시별 장식. 테두리 대신 ring/outline 을 써서 공 크기가 그대로 유지되게 한다
+ * (한 줄에 6개가 들어가야 모바일에서 읽기 편하다).
+ */
+const GRADE_STYLE: Record<GradeMark, string> = {
+  exact: 'ring-2 ring-emerald-500 ring-offset-1 ring-offset-white',
+  bonus: 'ring-2 ring-blue-500 ring-offset-1 ring-offset-white',
+  near: 'outline outline-2 outline-dashed outline-offset-2 outline-orange-400 opacity-70',
+  none: 'opacity-35 grayscale',
+};
+
+/**
+ * 채점된 게임의 번호 줄. 추첨 결과가 있으면 당첨 본번호·보너스는 또렷하게 두고
+ * 나머지 번호는 흐리게(grayscale + 낮은 불투명도) 그려 어떤 숫자가 맞았는지 한눈에 보이게 한다.
+ * 추첨 전(draw 없음)에는 평소처럼 밝은 공으로 그린다.
+ */
+export function GradedBallRow({
+  numbers,
+  draw,
+  near,
+  size = 'sm',
+  nowrap = false,
+  className = '',
+}: {
+  numbers: number[];
+  draw?: Draw | null;
+  near?: number[];
+  size?: 'sm' | 'md' | 'lg';
+  /** 좁은 표 칸처럼 줄바꿈하지 않고 한 줄로 유지해야 할 때 (표는 가로 스크롤로 본다) */
+  nowrap?: boolean;
+  className?: string;
+}) {
+  if (!draw) return <BallRow numbers={numbers} size={size} />;
+  return (
+    <div
+      className={`ball-row ${className}`}
+      style={{ gap: '0.25rem', ...(nowrap ? { flexWrap: 'nowrap' as const } : {}) }}
+      role="list"
+    >
+      {gradeMarks(numbers, draw, near).map(({ n, mark }) => (
+        <span
+          key={n}
+          role="listitem"
+          aria-label={`${n}번 ${GRADE_MARK_LABEL[mark]}`}
+          title={`${n}번 · ${GRADE_MARK_LABEL[mark]}`}
+          className={`inline-flex shrink-0 rounded-full ${GRADE_STYLE[mark]}`}
+        >
+          <Ball n={n} size={size} />
+        </span>
       ))}
     </div>
   );
