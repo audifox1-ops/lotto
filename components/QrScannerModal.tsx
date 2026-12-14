@@ -536,6 +536,7 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
                       <span className="font-semibold">{row.label ? `${row.label}게임` : `게임 ${i + 1}`}</span>
                       <Badge tone={SOURCE_TONE[source]}>{GAME_SOURCE_LABEL[source]}</Badge>
                       {missing && <span className="font-semibold text-amber-800">읽지 못한 칸을 채워 주세요</span>}
+                      {row.partial && !missing && <span className="text-amber-700">일부만 인식한 줄</span>}
                       <button
                         type="button"
                         onClick={() => removeRow(i)}
