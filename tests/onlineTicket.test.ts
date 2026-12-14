@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractOnlineRound, numbersInLine, parseOnlineTicketText } from '../lib/lotto/onlineTicket';
+import {
+  extractOnlineRound,
+  gamesInLine,
+  numbersInLine,
+  parseOnlineTicketText,
+  preprocessOnlineTicketPixels,
+} from '../lib/lotto/onlineTicket';
 import { parseGamesText } from '../lib/lotto/feedback';
 
 /** 온라인 티켓 화면을 아이폰 라이브 텍스트로 복사한 모양 */
@@ -197,6 +203,103 @@ describe('parseOnlineTicketText — 오류', () => {
     const parsed = parseOnlineTicketText('1254회\n발행일 2026/12/08\n64655 60458 68750 20554 06023 59079');
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) expect(parsed.error).toContain('게임');
+  });
+});
+
+describe('parseOnlineTicketText — 한 줄에 게임 두 개가 붙은 경우', () => {
+  it('6개가 넘는 번호는 뒤에서부터 6개씩 나눠 두 게임으로 살린다', () => {
+    expect(gamesInLine([11, 21, 32, 36, 41, 44, 7, 21, 32, 36, 44, 45])).toEqual({
+      games: [
+        [11, 21, 32, 36, 41, 44],
+        [7, 21, 32, 36, 44, 45],
+      ],
+      rest: [],
+    });
+  });
+
+  it('이름표 잡음으로 남은 1~2개는 rest 로 돌린다', () => {
+    expect(gamesInLine([4, 4, 19, 22, 24, 34, 41, 45])).toEqual({ games: [[19, 22, 24, 34, 41, 45]], rest: [4] });
+  });
+
+  it('OCR 이 A행과 B행을 한 줄로 붙여도 게임이 사라지지 않는다', () => {
+    const parsed = parseOnlineTicketText('1254회\nA 11 21 32 36 41 44 B 7 21 32 36 44 45\nC 19 22 24 34 41 45');
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.receipt.games).toEqual([
+      [11, 21, 32, 36, 41, 44],
+      [7, 21, 32, 36, 44, 45],
+      [19, 22, 24, 34, 41, 45],
+    ]);
+  });
+});
+
+describe('parseOnlineTicketText — 일부만 읽힌 줄 보존', () => {
+  it('번호 5개만 읽힌 줄도 rows 에 남겨 확인 화면에서 채울 수 있게 한다', () => {
+    const parsed = parseOnlineTicketText('1254회\nA 11 21 32 36 41 44\nE 수동(5등) 18 21 26 36 41');
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.receipt.games).toEqual([[11, 21, 32, 36, 41, 44]]);
+    expect(parsed.rows).toEqual([
+      { letter: 'A', numbers: [11, 21, 32, 36, 41, 44], game: [11, 21, 32, 36, 41, 44], playType: 'manual' },
+      { letter: 'E', numbers: [18, 21, 26, 36, 41], game: null, playType: 'manual' },
+    ]);
+    expect(parsed.receipt.warnings?.[0]).toContain('E게임');
+    expect(parsed.receipt.warnings?.[0]).toContain('5개');
+  });
+
+  it('이름표가 지워져도 번호 4개 이상인 줄은 일부 인식 줄로 남긴다', () => {
+    const parsed = parseOnlineTicketText('1254회\n11 21 32 36 41 44\n18 21 26 36');
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.rows.map((r) => r.game)).toEqual([[11, 21, 32, 36, 41, 44], null]);
+    expect(parsed.receipt.warnings).toHaveLength(1);
+  });
+
+  it('다 읽힌 티켓은 rows 하나하나가 게임과 같다', () => {
+    const parsed = parseOnlineTicketText(LIVE_TEXT);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.rows.map((r) => r.game)).toEqual(EXPECTED);
+    expect(parsed.rows.map((r) => r.letter)).toEqual(['A', 'B', 'C', 'D', 'E']);
+    expect(parsed.receipt.warnings).toBeUndefined();
+  });
+});
+
+describe('preprocessOnlineTicketPixels — 공과 흰 글씨', () => {
+  /** 회색 공 두 개가 맞닿은 작은 캡처를 만든다 (공 안의 글씨는 흰색) */
+  function makeBalls(width: number, height: number): Uint8ClampedArray {
+    const data = new Uint8ClampedArray(width * height * 4).fill(255);
+    const paint = (cx: number, cy: number, r: number, rgb: [number, number, number]) => {
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (Math.hypot(x - cx, y - cy) > r) continue;
+          const p = (y * width + x) * 4;
+          data[p] = rgb[0];
+          data[p + 1] = rgb[1];
+          data[p + 2] = rgb[2];
+        }
+      }
+    };
+    // 반지름 10짜리 회색 공 두 개를 1px 틈으로 붙여 놓는다
+    paint(14, 15, 10, [120, 120, 120]);
+    paint(35, 15, 10, [120, 120, 120]);
+    // 공 안의 흰 숫자 ('1' 모양)
+    for (let y = 10; y < 21; y++) {
+      for (let x = 39; x < 42; x++) {
+        const p = (y * width + x) * 4;
+        data[p] = 255;
+        data[p + 1] = 255;
+        data[p + 2] = 255;
+      }
+    }
+    return data;
+  }
+
+  it('공 안의 흰 글씨는 검정으로 바뀌고 배경은 그대로 흰색이다', () => {
+    const width = 50;
+    const height = 30;
+    const data = makeBalls(width, height);
+    preprocessOnlineTicketPixels(data, width, height);
+    const at = (x: number, y: number) => data[(y * width + x) * 4];
+    expect(at(40, 15)).toBe(0); // 공 안의 글씨
+    expect(at(2, 2)).toBe(255); // 바깥 배경
+    expect(at(25, 2)).toBe(255); // 두 공 사이 위쪽 배경
   });
 });
 

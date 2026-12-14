@@ -3,9 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { TICKET_SOURCE_LABEL, validateGame } from '@/lib/lotto/feedback';
-import { recognizeOnlineTicketImage, parseOnlineTicketText, MAX_ONLINE_ROUND } from '@/lib/lotto/onlineTicket';
-import { createScanGate, parseLottoQr, type ParsedReceipt, type ScanGate } from '@/lib/lotto/qr';
+import {
+  recognizeOnlineTicketImage,
+  parseOnlineTicketText,
+  MAX_ONLINE_ROUND,
+  ONLINE_GAME_LIMIT,
+  type OnlineTicketRow,
+} from '@/lib/lotto/onlineTicket';
+import { createScanGate, parseLottoQr, PLAY_TYPE_OF_SOURCE, type ParsedReceipt, type ScanGate } from '@/lib/lotto/qr';
 import { errorMessage } from './DataProvider';
+import type { GameSource, PlayType } from '@/lib/lotto/types';
 import { Badge, Button, ErrorText } from './ui';
 
 type Tab = 'camera' | 'upload' | 'paste';
@@ -18,19 +25,86 @@ const TAB_LABEL: Record<Tab, string> = {
 
 const GAME_SOURCE_LABEL = { auto: '자동', manual: '수동', semi_auto: '반자동' } as const;
 const SOURCE_TONE = { auto: 'slate', manual: 'blue', semi_auto: 'amber' } as const;
+const GAME_LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
+const PLAY_COUNT = 6;
+/** 화면 쪽 구매 방식(PlayType) → 저장소 값 */
+const SOURCE_OF_PLAY_TYPE = { auto: 'auto', manual: 'manual', semi: 'semi_auto' } as const;
 
 const MAX_CAMERA_WIDTH = 720;
 const MAX_IMAGE_SIDE = 1600;
 const VIBRATE_MS = 50;
 
 /** 확인 화면에서 직접 고칠 수 있는 형태 (입력 중 빈 칸을 허용하려고 문자열로 둔다) */
-interface EditableReceipt {
-  round: string;
-  games: string[][];
+interface EditableRow {
+  key: number;
+  /** 게임 이름표 (A~E). OCR 이 못 읽었으면 순서로 붙인다. */
+  label: string;
+  source: GameSource;
+  /** 항상 6칸. 읽지 못한 칸은 빈 문자열 */
+  numbers: string[];
+  /** OCR 이 번호를 다 읽지 못한 줄이면 true (노랗게 표시해 바로 눈에 띄게) */
+  partial: boolean;
 }
 
-function toEditable(receipt: ParsedReceipt): EditableReceipt {
-  return { round: String(receipt.round), games: receipt.games.map((g) => g.map(String)) };
+interface EditableReceipt {
+  round: string;
+  rows: EditableRow[];
+}
+
+const toSlots = (numbers: number[]): string[] => {
+  const slots = numbers.slice(0, PLAY_COUNT).map(String);
+  while (slots.length < PLAY_COUNT) slots.push('');
+  return slots;
+};
+
+const blankRow = (key: number, label: string, source: GameSource): EditableRow => ({
+  key,
+  label,
+  source,
+  numbers: toSlots([]),
+  partial: false,
+});
+
+function toEditable(receipt: ParsedReceipt, rows?: OnlineTicketRow[] | null): EditableReceipt {
+  // 이름표는 서로 겹치지 않게 준다. OCR 이 읽은 A~E 를 먼저 믿고, 없거나 겹치면 순서로 붙인다.
+  const used = new Set<string>();
+  const labelAt = (letter: string | undefined, index: number): string => {
+    const candidates = [letter && /^[A-E]$/.test(letter) ? letter : '', GAME_LETTERS[index] ?? ''];
+    for (const label of candidates) {
+      if (label && !used.has(label)) {
+        used.add(label);
+        return label;
+      }
+    }
+    return '';
+  };
+  const editable: EditableRow[] =
+    rows && rows.length > 0
+      ? rows.map((row, i) => ({
+          key: i,
+          label: labelAt(row.letter, i),
+          source: SOURCE_OF_PLAY_TYPE[row.playType],
+          numbers: toSlots(row.game ?? row.numbers),
+          partial: !row.game,
+        }))
+      : receipt.games.map((game, i) => ({
+          key: i,
+          label: labelAt(GAME_LETTERS[i], i),
+          source: receipt.gameSources[i] ?? 'manual',
+          numbers: toSlots(game),
+          partial: false,
+        }));
+  return { round: String(receipt.round), rows: editable };
+}
+
+/** 확인 화면의 출처 배지: 번호가 들어 있는 줄의 방식이 모두 같으면 그 방식, 섞였으면 혼합 */
+function draftSource(draft: EditableReceipt): ParsedReceipt['source'] {
+  const sources = new Set(
+    draft.rows.filter((row) => row.numbers.some((n) => n.trim() !== '')).map((row) => row.source),
+  );
+  if (sources.size === 0) return 'manual';
+  if (sources.size === 1) return [...sources][0];
+  return 'mixed';
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -185,6 +259,8 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   const [tab, setTab] = useState<Tab>('camera');
   const [receipt, setReceipt] = useState<ParsedReceipt | null>(null);
   const [draft, setDraft] = useState<EditableReceipt | null>(null);
+  /** OCR 이 읽은 줄 단위 결과 (일부만 읽힌 줄 포함). QR 영수증에는 없다. */
+  const [ocrRows, setOcrRows] = useState<OnlineTicketRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
@@ -198,11 +274,14 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
   const gateRef = useRef<ScanGate>(createScanGate());
   const savingRef = useRef(false);
   const countRef = useRef(0);
+  // 추가한 게임 줄마다 안정적인 key 를 준다.
+  const rowKeyRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
       setReceipt(null);
       setDraft(null);
+      setOcrRows(null);
       setError(null);
       setPasteText('');
       setOcrText(null);
@@ -212,15 +291,18 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
     // 새로 열 때마다 연속 스캔 세션을 새로 시작한다 (중복 기록과 누적 수 초기화).
     gateRef.current = createScanGate();
     countRef.current = 0;
+    rowKeyRef.current = 0;
     setSavedCount(0);
     setLastMessage(null);
   }, [open]);
 
   if (!open) return null;
 
-  function showReceipt(next: ParsedReceipt) {
+  function showReceipt(next: ParsedReceipt, rows?: OnlineTicketRow[] | null) {
+    rowKeyRef.current = 1000;
     setReceipt(next);
-    setDraft(toEditable(next));
+    setOcrRows(rows ?? null);
+    setDraft(toEditable(next, rows));
     setError(null);
   }
 
@@ -245,7 +327,7 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
     }
     const online = parseOnlineTicketText(pasteText);
     if (online.ok) {
-      showReceipt(online.receipt);
+      showReceipt(online.receipt, online.rows);
       return;
     }
     setError(online.error);
@@ -304,7 +386,7 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
       const { text, result } = await recognizeOnlineTicketImage(file, { onStatus: setBusyMessage });
       setOcrText(text.trim());
       if (result.ok) {
-        showReceipt(result.receipt);
+        showReceipt(result.receipt, result.rows);
       } else {
         setError(result.error);
       }
@@ -320,13 +402,34 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
     setDraft((d) => (d ? { ...d, round: value.replace(/[^\d]/g, '').slice(0, 4) } : d));
   }
 
-  function setDraftNumber(gameIndex: number, numberIndex: number, value: string) {
+  function setDraftNumber(rowIndex: number, numberIndex: number, value: string) {
     setDraft((d) => {
       if (!d) return d;
-      const games = d.games.map((g, i) =>
-        i === gameIndex ? g.map((n, j) => (j === numberIndex ? value.replace(/[^\d]/g, '').slice(0, 2) : n)) : g,
+      const rows = d.rows.map((row, i) =>
+        i === rowIndex
+          ? { ...row, numbers: row.numbers.map((n, j) => (j === numberIndex ? value.replace(/[^\d]/g, '').slice(0, 2) : n)) }
+          : row,
       );
-      return { ...d, games };
+      return { ...d, rows };
+    });
+  }
+
+  /** 빈 칸을 채운 줄은 노란 강조를 풀어 준다. */  /** 게임 줄을 하나 더한다 (최대 5게임). 이미 쓴 이름표는 피한다. */
+  function addRow() {
+    setDraft((d) => {
+      if (!d || d.rows.length >= ONLINE_GAME_LIMIT) return d;
+      const used = new Set(d.rows.map((row) => row.label));
+      const label = GAME_LETTERS.find((letter) => !used.has(letter)) ?? '';
+      const fallbackSource: GameSource = d.rows.at(-1)?.source ?? 'manual';
+      const key = (rowKeyRef.current += 1);
+      return { ...d, rows: [...d.rows, blankRow(key, label, fallbackSource)] };
+    });
+  }
+
+  function removeRow(rowIndex: number) {
+    setDraft((d) => {
+      if (!d || d.rows.length <= 1) return d;
+      return { ...d, rows: d.rows.filter((_, i) => i !== rowIndex) };
     });
   }
 
@@ -338,14 +441,26 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
       return { error: `회차는 1~${MAX_ONLINE_ROUND} 사이 숫자로 입력해 주세요.` };
     }
     const games: number[][] = [];
-    for (let i = 0; i < draft.games.length; i++) {
-      const numbers = draft.games[i].map((n) => Number(n));
+    const gameSources: GameSource[] = [];
+    const playTypes: PlayType[] = [];
+    for (let i = 0; i < draft.rows.length; i++) {
+      const row = draft.rows[i];
+      // 아무 번호도 넣지 않은 빈 줄은 저장하지 않는다 (실수로 추가한 줄).
+      if (row.numbers.every((n) => n.trim() === '')) continue;
+      const label = row.label ? `${row.label}게임` : `게임 ${i + 1}`;
+      const missing = row.numbers.filter((n) => n.trim() === '').length;
+      if (missing > 0) return { error: `${label}: 번호 ${missing}개가 비어 있습니다. 6개를 모두 채워 주세요.` };
+      const numbers = row.numbers.map((n) => Number(n));
       const problem = validateGame(numbers);
-      if (problem) return { error: `게임 ${i + 1}: ${problem}` };
+      if (problem) return { error: `${label}: ${problem}` };
       games.push([...numbers].sort((a, b) => a - b));
+      gameSources.push(row.source);
+      playTypes.push(PLAY_TYPE_OF_SOURCE[row.source]);
     }
     if (games.length === 0) return { error: '게임이 없습니다.' };
-    return { receipt: { ...receipt, round, games } };
+    const uniqueSources = new Set(gameSources);
+    const source: ParsedReceipt['source'] = uniqueSources.size === 1 ? gameSources[0] : 'mixed';
+    return { receipt: { ...receipt, round, games, gameSources, playTypes, source } };
   }
 
   async function onSave() {
@@ -394,34 +509,56 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
                 <span>회</span>
               </label>
               <span>
-                {draft.games.length}게임 · 출처 <Badge tone="blue">{TICKET_SOURCE_LABEL[receipt.source]}</Badge>
+                {draft.rows.length}게임 · 출처 <Badge tone="blue">{TICKET_SOURCE_LABEL[draftSource(draft)]}</Badge>
               </span>
             </div>
             <p className="text-xs text-slate-500">인식이 틀렸으면 숫자를 눌러 직접 고친 뒤 저장하세요.</p>
+            {ocrRows !== null && draft.rows.length < ONLINE_GAME_LIMIT && (
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                인식된 게임이 {draft.rows.length}개입니다. 티켓에 게임이 더 있으면 아래 ‘＋ 게임 추가’로 넣어 주세요.
+              </p>
+            )}
             {receipt.warnings?.map((w, i) => (
               <p key={i} className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
                 {w}
               </p>
             ))}
             <div className="space-y-2">
-              {draft.games.map((numbers, i) => {
-                const source = receipt.gameSources[i] ?? 'manual';
+              {draft.rows.map((row, i) => {
+                const source = row.source;
+                const missing = row.numbers.some((n) => n.trim() === '');
                 return (
-                  <div key={i} className="rounded-xl border border-slate-200 p-3">
-                    <div className="mb-2 flex items-center gap-2 text-xs">
-                      <span className="font-semibold">게임 {i + 1}</span>
+                  <div
+                    key={row.key}
+                    className={`rounded-xl border p-3 ${missing ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200'}`}
+                  >
+                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold">{row.label ? `${row.label}게임` : `게임 ${i + 1}`}</span>
                       <Badge tone={SOURCE_TONE[source]}>{GAME_SOURCE_LABEL[source]}</Badge>
+                      {missing && <span className="font-semibold text-amber-800">읽지 못한 칸을 채워 주세요</span>}
+                      <button
+                        type="button"
+                        onClick={() => removeRow(i)}
+                        disabled={busy || draft.rows.length <= 1}
+                        aria-label={`${row.label ? `${row.label}게임` : `${i + 1}번째 게임`} 삭제`}
+                        className="ml-auto min-h-[32px] rounded-lg border border-slate-300 px-2 text-xs font-semibold text-slate-600 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40"
+                      >
+                        삭제
+                      </button>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {numbers.map((n, j) => (
+                      {row.numbers.map((n, j) => (
                         <input
                           key={j}
                           type="text"
                           inputMode="numeric"
-                          aria-label={`게임 ${i + 1} ${j + 1}번째 번호`}
+                          aria-label={`${row.label ? `${row.label}게임` : `게임 ${i + 1}`} ${j + 1}번째 번호`}
                           value={n}
                           onChange={(e) => setDraftNumber(i, j, e.target.value)}
-                          className="h-10 w-10 rounded-full border border-slate-300 text-center text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                          placeholder="--"
+                          className={`h-10 w-10 rounded-full border text-center text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none ${
+                            n.trim() === '' ? 'border-amber-400 bg-white' : 'border-slate-300'
+                          }`}
                         />
                       ))}
                     </div>
@@ -429,6 +566,9 @@ export function QrScannerModal({ open, onClose, onConfirm }: QrScannerModalProps
                 );
               })}
             </div>
+            <Button onClick={addRow} disabled={busy || draft.rows.length >= ONLINE_GAME_LIMIT}>
+              ＋ 게임 추가 ({draft.rows.length}/{ONLINE_GAME_LIMIT})
+            </Button>
             {error && <ErrorText>{error}</ErrorText>}
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={onSave} disabled={busy}>

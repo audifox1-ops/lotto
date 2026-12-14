@@ -1,5 +1,5 @@
 import type { GameSource, PlayType, TicketSource } from './types';
-import type { ParsedReceipt, ParseResult } from './qr';
+import type { ParsedReceipt } from './qr';
 
 /**
  * 동행복권 온라인 구매 티켓(모바일·웹 "로또6/45 티켓 보기") 캡처 인식 (순수 함수 + OCR).
@@ -21,9 +21,12 @@ import type { ParsedReceipt, ParseResult } from './qr';
  *
  * 인식 규칙:
  *   - 회차는 "1254회"(또는 OCR 이 회 를 지운 "1254", 끝자리가 붙은 "12543")에서 찾는다.
- *   - 게임 줄은 유효한 번호가 6개 이상인 줄이다 (A~E 이름표가 있으면 더 믿는다).
+ *   - 게임 줄은 유효한 번호가 3개 이상인 줄이다 (A~E 이름표가 있으면 더 믿는다).
  *     OCR 잡음("B45", "CE4", "E4555")이 붙어도 된다.
- *   - 줄 안의 유효한 번호(1~45) 중 마지막 6개를 쓴다 (앞쪽 "수동(낙첨)" 잡음을 버린다).
+ *   - 줄 안의 유효한 번호 중 마지막 6개를 쓴다 (앞쪽 "수동(낙첨)" 잡음을 버린다).
+ *   - 두 게임 줄이 한 줄로 붙어 12개 이상이면 뒤에서부터 6개씩 나눠 게임으로 살린다.
+ *   - 번호 3~5개만 읽힌 줄은 버리지 않고 rows 에 '일부 인식' 줄로 남겨,
+ *     확인 화면에서 그 줄을 미리 채워 사용자가 빈 칸만 채우도록 한다 (조용히 게임이 사라지지 않게).
  *   - 붙어 버린 짝수 자리("3641", "22243441")는 모든 두 자리가 1~45 일 때만 나눈다.
  */
 
@@ -54,7 +57,9 @@ function isValidRound(n: number): boolean {
 /** 한 줄에서 유효한 번호만 순서대로 뽑는다. 붙어 버린 짝수 자리(3641, 22243441)는 두 자리씩 나눈다. */
 export function numbersInLine(line: string): number[] {
   const out: number[] = [];
-  const runs = line.match(/\d+/g) ?? [];
+  // "수동(5등)", "수동(낙첨)" 처럼 괄호 안의 숫자는 번호가 아니라 상태 표시다.
+  const cleaned = line.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  const runs = cleaned.match(/\d+/g) ?? [];
   for (const run of runs) {
     if (run.length <= 2) {
       const n = Number(run);
@@ -124,15 +129,63 @@ export function extractOnlineRound(text: string): number | null {
   return null;
 }
 
-function gameOfNumbers(numbers: number[]): number[] | null {
+function uniqueNumbers(numbers: number[]): number[] {
   const unique: number[] = [];
   for (const n of numbers) if (!unique.includes(n)) unique.push(n);
-  if (unique.length < 6) return null;
-  return unique.slice(-6).sort((a, b) => a - b);
+  return unique;
 }
 
+/** 티켓의 게임 번호는 왼쪽부터 커진다. 순서가 깨진 줄은 로고·날짜 잡음으로 본다. */
+function isAscending(numbers: number[]): boolean {
+  for (let i = 1; i < numbers.length; i++) if (numbers[i] < numbers[i - 1]) return false;
+  return true;
+}
+
+/**
+ * 한 줄에서 게임을 최대한 뽑는다.
+ * OCR 이 두 게임 줄을 한 줄로 붙여 읽는 경우("… 44 B 7 21 32 36 44 45")가 있어,
+ * 6개가 넘는 번호는 **뒤에서부터** 6개씩 잘라 여러 게임으로 만든다. 앞쪽은 이름표 잡음이 붙기 쉽다.
+ * 6개로 못 채운 나머지(3~5개)는 rest 로 돌려줘 일부 인식 줄로 남긴다.
+ */
+export function gamesInLine(numbers: number[]): { games: number[][]; rest: number[] } {
+  const games: number[][] = [];
+  let rest = [...numbers];
+  // 12개 이상이면 두 게임 줄이 붙은 것으로 보고, 뒤쪽 6개를 한 게임씩 떼어 낸다.
+  while (rest.length >= 12) {
+    const tail = uniqueNumbers(rest.slice(-6));
+    if (tail.length < 6) break;
+    games.unshift(tail.sort((a, b) => a - b));
+    rest = rest.slice(0, -6);
+  }
+  const unique = uniqueNumbers(rest);
+  if (unique.length >= 6) {
+    const game = unique.slice(-6).sort((a, b) => a - b);
+    games.unshift(game);
+    const used = new Set(game);
+    rest = unique.filter((n) => !used.has(n));
+  } else {
+    rest = unique;
+  }
+  return { games, rest };
+}
+
+/** OCR 이 읽은 한 줄 (일부만 읽힌 줄도 남긴다) */
+export interface OnlineTicketRow {
+  /** 줄 앞의 게임 이름표(A~E). OCR 이 지웠으면 '' */
+  letter: string;
+  /** 줄에서 읽은 유효 번호 (중복 제거, 원문 순서) */
+  numbers: number[];
+  /** 6개를 다 읽었으면 정렬된 게임, 아니면 null */
+  game: number[] | null;
+  playType: PlayType;
+}
+
+export type OnlineTicketParseResult =
+  | { ok: true; receipt: ParsedReceipt; rows: OnlineTicketRow[] }
+  | { ok: false; error: string };
+
 /** 텍스트(라이브 텍스트 복사본·OCR 결과)를 구매 내역으로 파싱한다. */
-export function parseOnlineTicketText(text: string): ParseResult {
+export function parseOnlineTicketText(text: string): OnlineTicketParseResult {
   const normalized = text.replace(/\u00a0/g, ' ').replace(/[·•]/g, ' ');
   if (normalized.trim().length === 0) {
     return { ok: false, error: '읽을 내용이 없습니다. 온라인 티켓 캡처를 올리거나 티켓 화면 글자를 붙여넣어 주세요.' };
@@ -145,34 +198,53 @@ export function parseOnlineTicketText(text: string): ParseResult {
   const games: number[][] = [];
   const playTypes: PlayType[] = [];
   const warnings: string[] = [];
+  const rows: OnlineTicketRow[] = [];
   const lines = normalized.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
 
-  // 게임 줄은 번호 6개 이상이 있는 줄이다. OCR 이 A~E 이름표를 날려도 찾을 수 있게
-  // 글자 유무와 상관없이 번호 개수로 고른다. 날짜·시간 줄은 4자리 연도나 8자리 날짜가 있어 제외한다.
+  // 게임 줄은 번호가 있는 줄이다. OCR 이 A~E 이름표를 날려도 찾을 수 있게 글자 유무와 상관없이 고르고,
+  // 3~5개만 읽힌 줄도 확인 화면에서 고칠 수 있게 후보로 남긴다. 날짜·시간 줄은 4자리 연도나 8자리 날짜가 있어 제외한다.
   const looksLikeDate = (line: string) => /\d{4}[./-]\d{1,2}[./-]\d{1,2}/.test(line) || /\b20\d{6}\b/.test(line);
   const candidates = lines
     .filter((line) => !looksLikeDate(line))
     .map((line) => ({ letter: /^([A-Ea-e])/.exec(line)?.[1]?.toUpperCase() ?? '', line }))
-    .filter((c) => numbersInLine(c.line).length >= 6 || (c.letter !== '' && numbersInLine(c.line).length >= 3));
+    .filter((c) => numbersInLine(c.line).length >= 3);
 
   for (const c of candidates) {
     const numbers = numbersInLine(c.line);
-    const game = gameOfNumbers(numbers);
-    if (!game) {
-      if (numbers.length >= 3) {
-        warnings.push(
-          `${c.letter ? `${c.letter}게임` : '한 줄'}에서 번호 6개를 다 읽지 못했습니다 (${numbers.join(' ')}). 확인 화면에서 직접 고쳐 주세요.`,
-        );
+    const playType = playTypeOfLine(c.line);
+    const found = gamesInLine(numbers);
+    if (found.games.length === 0) {
+      // 번호 3~5개만 읽힌 줄: 버리지 않고 일부 인식 줄로 남겨 확인 화면에 미리 채운다.
+      // 다만 티켓의 게임 번호는 왼쪽부터 커지므로, 순서가 뒤죽박죽인 줄은 로고·날짜 잡음으로 본다.
+      if (found.rest.length >= 3 && isAscending(found.rest) && rows.length < ONLINE_GAME_LIMIT) {
+        rows.push({ letter: c.letter, numbers: found.rest, playType, game: null });
       }
       continue;
     }
-    if (games.length >= ONLINE_GAME_LIMIT) break;
-    games.push(game);
-    playTypes.push(playTypeOfLine(c.line));
+    for (const game of found.games) {
+      if (games.length >= ONLINE_GAME_LIMIT) break;
+      games.push(game);
+      playTypes.push(playType);
+      rows.push({ letter: c.letter, numbers: game, playType, game });
+    }
   }
 
   if (games.length === 0) {
     return { ok: false, error: '티켓에서 게임 번호를 읽지 못했습니다. 캡처를 더 크고 선명하게 다시 올려 주세요.' };
+  }
+
+  // 일부만 읽힌 줄은 경고로 알리고, 확인 화면에서 그 줄을 미리 채워 고칠 수 있게 한다.
+  // 줄은 최대 5개까지만 보여 준다 (5게임 한도). 넘치는 일부 인식 줄은 뒤에서부터 버린다.
+  for (let i = rows.length - 1; i >= 0 && rows.length > ONLINE_GAME_LIMIT; i--) {
+    if (!rows[i].game) rows.splice(i, 1);
+  }
+  for (const row of rows) {
+    if (row.game || row.numbers.length < 3) continue;
+    warnings.push(
+      `${row.letter ? `${row.letter}게임` : '한 줄'}에서 번호 ${row.numbers.length}개만 읽었습니다 (${row.numbers
+        .map((n) => String(n).padStart(2, '0'))
+        .join(' ')}). 확인 화면에서 빈 칸을 채워 주세요.`,
+    );
   }
 
   const uniquePlay = new Set(playTypes);
@@ -185,7 +257,7 @@ export function parseOnlineTicketText(text: string): ParseResult {
     playTypes,
   };
   if (warnings.length > 0) receipt.warnings = warnings;
-  return { ok: true, receipt };
+  return { ok: true, receipt, rows };
 }
 
 /* ─────────────────────────── 이미지 전처리 + OCR ─────────────────────────── */
@@ -371,7 +443,7 @@ export function preprocessOnlineTicketPixels(data: Uint8ClampedArray, width: num
 export interface OnlineTicketOcrResult {
   /** OCR 이 읽은 원문 (실패해도 사용자가 확인할 수 있게 돌려준다) */
   text: string;
-  result: ParseResult;
+  result: OnlineTicketParseResult;
 }
 
 export interface RecognizeOptions {
