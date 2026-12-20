@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { makeDraw } from '@/lib/lotto/parser';
+import { makeDraw } from '@/lib/lotto/draw';
 import { fetchLt645Round } from '@/lib/lotto/lt645.mjs';
 import type { Draw } from '@/lib/lotto/types';
 

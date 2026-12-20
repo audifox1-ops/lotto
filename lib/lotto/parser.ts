@@ -1,7 +1,11 @@
 import Papa from 'papaparse';
 import ExcelJS from 'exceljs';
 import { NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
+import { makeDraw } from './draw';
 import type { DataReport, Draw } from './types';
+
+// makeDraw 는 파일 파서 의존성이 없는 draw.ts 에 두고, 기존 호출부 호환을 위해 여기서도 다시 내보낸다.
+export { makeDraw };
 
 export class LottoDataError extends Error {}
 
@@ -90,35 +94,6 @@ function normalizeDate(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const match = value.trim().match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
   return match ? `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}` : null;
-}
-
-/** 번호 6개와 보너스로 Draw 를 만든다. 번호는 오름차순으로 정렬한다. */
-export function makeDraw(input: {
-  round: number;
-  date?: string | null;
-  numbers: number[];
-  bonus: number;
-  winAmounts?: (number | null)[];
-  winners?: (number | null)[];
-  totalSales?: number | null;
-  autoWinners?: number | null;
-  manualWinners?: number | null;
-  semiAutoWinners?: number | null;
-}): Draw {
-  const draw: Draw = {
-    round: input.round,
-    date: input.date ?? null,
-    numbers: [...input.numbers].sort((a, b) => a - b),
-    bonus: input.bonus,
-    winAmounts: input.winAmounts ?? [null, null, null, null, null],
-    winners: input.winners ?? [null, null, null, null, null],
-    totalSales: input.totalSales ?? null,
-  };
-  // 배출 방식은 수집된 회차에만 필드를 둔다 (수집 전 회차는 필드가 없어야 기존 데이터와 동일하다).
-  if (input.autoWinners !== undefined) draw.autoWinners = input.autoWinners;
-  if (input.manualWinners !== undefined) draw.manualWinners = input.manualWinners;
-  if (input.semiAutoWinners !== undefined) draw.semiAutoWinners = input.semiAutoWinners;
-  return draw;
 }
 
 /** 원본 행 목록을 정제된 Draw 목록(회차 오름차순)으로 바꾼다. 탈락 사유는 report.dropped 에 센다. */
