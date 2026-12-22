@@ -734,6 +734,8 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
         text: `영수증 ${r.addedTickets}장 (${r.addedGames}게임 · ${won(r.totalCost)})이 ${purchaseTarget}회 구매 내역에 등록되었습니다.${extra}`,
         tone: 'ok',
       });
+      // 화면 아래까지 내려가 있어 안내가 화면 밖일 수 있으므로 토스트로도 알린다.
+      notify(`영수증 ${r.addedTickets}장 등록 완료`);
       setSelected(new Set());
     } catch (e) {
       setPurchaseNotice({ text: errorMessage(e), tone: 'warn' });
@@ -771,6 +773,24 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
     });
     return set;
   }, [results, registeredKeys]);
+
+  /* 아직 등록되지 않은 게임 인덱스: 전체 선택·한꺼번에 등록의 대상 */
+  const selectableIndices = useMemo(
+    () => (results ?? []).map((_, i) => i).filter((i) => !registeredIndices.has(i)),
+    [results, registeredIndices],
+  );
+  /* 선택해 둔 것 중 실제로 미등록인 게임만 (개별 등록으로 이미 등록된 항목은 제외) */
+  const selectedSelectable = useMemo(
+    () => [...selected].filter((i) => !registeredIndices.has(i)).sort((a, b) => a - b),
+    [selected, registeredIndices],
+  );
+  const selectedCount = selectedSelectable.length;
+  const allSelectableSelected = selectableIndices.length > 0 && selectableIndices.every((i) => selected.has(i));
+
+  /** 미등록 게임을 전부 선택한다 */
+  function selectAllUnregistered() {
+    setSelected(new Set(selectableIndices));
+  }
 
   const runDisabled = busy || draws.length === 0 || conflicts.length > 0 || budgetError !== null || (engine === 'auto' && !plan);
 
@@ -870,6 +890,68 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               >
                 <span aria-hidden="true">🧾</span> 용지 이미지
               </Button>
+            </div>
+          )}
+
+          {/* 한꺼번에 구매 등록: 접이식 밖에 두어 결과를 보자마자 전체 선택 → 일괄 등록이 보이게 한다. */}
+          {results && results.length > 0 && (
+            <div aria-label="한꺼번에 구매 등록" className="mb-3 space-y-2 rounded-xl border border-blue-200 bg-blue-50/60 p-2.5 sm:p-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <span className="text-sm font-bold text-blue-900">한꺼번에 구매 등록</span>
+                <span className="text-xs font-semibold text-slate-600">
+                  {registeredIndices.size > 0
+                    ? `${registeredIndices.size}/${results.length}게임 등록됨`
+                    : `등록 가능 ${selectableIndices.length}게임`}
+                </span>
+                <span className="ml-auto flex flex-wrap gap-1.5">
+                  <Button
+                    className="min-h-[36px] px-2.5 text-xs"
+                    onClick={selectAllUnregistered}
+                    disabled={selectableIndices.length === 0 || allSelectableSelected}
+                  >
+                    전체 선택
+                  </Button>
+                  <Button
+                    className="min-h-[36px] px-2.5 text-xs"
+                    onClick={() => setSelected(new Set())}
+                    disabled={selectedCount === 0}
+                  >
+                    선택 해제
+                  </Button>
+                </span>
+              </div>
+              <Button
+                variant="primary"
+                className="min-h-[44px] w-full px-3 text-sm"
+                disabled={purchaseBusy || selectedCount === 0}
+                onClick={() => registerIndices(selectedSelectable)}
+              >
+                {purchaseBusy
+                  ? '등록 중…'
+                  : selectedCount > 0
+                    ? `선택한 ${selectedCount}게임 · ${won(selectedCount * COST_PER_GAME)} 구매 등록`
+                    : selectableIndices.length === 0
+                      ? '모든 게임 등록 완료'
+                      : '게임을 선택하세요'}
+              </Button>
+              {selectedCount === 0 && selectableIndices.length > 0 && (
+                <p className="text-xs leading-relaxed text-slate-600">
+                  [전체 선택]을 누르거나 게임 카드의 선택 상자로 고르면 한꺼번에 등록됩니다. 5게임마다 영수증 1장으로 나뉩니다.
+                </p>
+              )}
+              {selectedCount === 0 && selectableIndices.length === 0 && results.length > 0 && (
+                <p className="text-xs font-semibold text-emerald-800">이 결과의 모든 게임이 이미 구매 내역에 등록되어 있습니다.</p>
+              )}
+              {purchaseNotice && (
+                <div role="status" className={`flex flex-wrap items-center gap-2 text-sm ${purchaseNotice.tone === 'ok' ? 'text-emerald-800' : 'text-amber-800'}`}>
+                  <span className="font-semibold">{purchaseNotice.text}</span>
+                  {purchaseNotice.tone === 'ok' && onOpenFeedback && (
+                    <Button className="min-h-[36px] px-2.5 text-xs" onClick={onOpenFeedback}>
+                      구매 복기 & 학습 탭으로 이동
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1096,10 +1178,10 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             })}
           </div>
 
-          {/* 구매 등록 · 온라인 구매: 번호를 다 본 뒤에 쓰는 도구라 접어 둔다. */}
+          {/* 구매 회차 · 메모 · 온라인 구매: 일괄 등록 바는 위로 꺼내고 부가 옵션만 여기에 접어 둔다. */}
           <details className="group mt-3 rounded-xl border border-blue-200 bg-blue-50/50">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-bold text-blue-900 [&::-webkit-details-marker]:hidden">
-              <span>구매 등록 · 동행복권 온라인 구매</span>
+              <span>구매 회차 · 메모 · 동행복권 온라인 구매</span>
               <span aria-hidden="true" className="text-blue-700 transition group-open:rotate-180">
                 ▾
               </span>
@@ -1140,7 +1222,7 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 </p>
               )}
 
-              {/* 구매 등록 바 */}
+              {/* 구매 회차 · 구매 메모: 일괄 등록(위 바)에 함께 붙는 부가 옵션 */}
               <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3">
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="space-y-1 text-sm">
@@ -1167,30 +1249,9 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                     />
                   </label>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="primary"
-                    disabled={purchaseBusy || selected.size === 0}
-                    onClick={() => registerIndices([...selected])}
-                  >
-                    {purchaseBusy
-                      ? '등록 중…'
-                      : `선택한 ${selected.size}게임 · ${Math.ceil(selected.size / SLIP_GAMES)}장 영수증 분할 등록 (${won(selected.size * COST_PER_GAME)})`}
-                  </Button>
-                  <Button onClick={() => setSelected(new Set((results ?? []).map((_, i) => i).filter((i) => !registeredIndices.has(i))))}>
-                    전체 선택
-                  </Button>
-                  <Button onClick={() => setSelected(new Set())}>선택 해제</Button>
-                  <span className="text-xs text-slate-600">
-                    출처 {resultLabel} · 모드 {resultMode} · 1게임 {won(COST_PER_GAME)}
-                  </span>
-                </div>
-                {purchaseNotice && (
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className={purchaseNotice.tone === 'ok' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{purchaseNotice.text}</span>
-                    {purchaseNotice.tone === 'ok' && onOpenFeedback && <Button onClick={onOpenFeedback}>구매 복기 & 학습 탭으로 이동</Button>}
-                  </div>
-                )}
+                <p className="text-xs leading-relaxed text-slate-600">
+                  선택한 게임 등록은 결과 위의 [한꺼번에 구매 등록]에서 합니다. 출처 {resultLabel} · 모드 {resultMode} · 1게임 {won(COST_PER_GAME)}
+                </p>
               </div>
             </div>
           </details>
@@ -1498,14 +1559,29 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
       {results && (
         <div className="fixed inset-x-0 bottom-[calc(56px_+_env(safe-area-inset-bottom))] z-30 border-t border-slate-200/80 bg-white/95 p-2 shadow-[0_-1px_0_rgba(15,23,42,0.04),0_-8px_24px_-12px_rgba(15,23,42,0.2)] backdrop-blur-md md:hidden">
           <div className="mx-auto flex max-w-md gap-2">
-            <Button
-              variant="primary"
-              className="min-h-[48px] flex-1"
-              onClick={() => registerIndices([...selected])}
-              disabled={purchaseBusy || selected.size === 0}
-            >
-              {selected.size > 0 ? `선택 ${selected.size}게임 영수증 등록` : '게임을 선택하세요'}
-            </Button>
+            {selectedCount > 0 ? (
+              <Button
+                variant="primary"
+                className="min-h-[48px] flex-[1.4] px-2"
+                onClick={() => registerIndices(selectedSelectable)}
+                disabled={purchaseBusy}
+              >
+                {purchaseBusy ? '등록 중…' : `선택 ${selectedCount}게임 영수증 등록`}
+              </Button>
+            ) : selectableIndices.length > 0 ? (
+              <Button
+                variant="primary"
+                className="min-h-[48px] flex-[1.4] px-2"
+                onClick={() => registerIndices(selectableIndices)}
+                disabled={purchaseBusy}
+              >
+                {purchaseBusy ? '등록 중…' : `전체 ${selectableIndices.length}게임 등록`}
+              </Button>
+            ) : (
+              <Button variant="primary" className="min-h-[48px] flex-[1.4] px-2" disabled>
+                모든 게임 등록 완료
+              </Button>
+            )}
             <Button className="min-h-[48px] flex-1" onClick={() => openMarkingMode(null)} disabled={!markingAllowed}>
               현장 마킹 모드
             </Button>
