@@ -6,6 +6,21 @@ import type { WeeklyResultSummary } from './weekly';
 const pad = (n: number) => String(n).padStart(2, '0');
 export const DISCLAIMER = '※ 로또는 매 회차 독립 추첨이며 당첨을 보장하지 않습니다.';
 
+/** 앱 자체를 공유할 때 쓰는 제목. 당첨을 보장한다는 표현은 넣지 않는다. */
+export const APP_SHARE_TITLE = 'Lotto Quant Lab — 로또 6/45 데이터 분석 & 자율 추천';
+
+/** 앱 공유 본문: 짧은 소개 한 줄과 현재 접속 주소 */
+export function buildAppShareText(origin: string): string {
+  return `${APP_SHARE_TITLE}\n${origin}`;
+}
+
+/** 앱 공유 결과에 따라 버튼 옆에 보여 줄 안내. 공유 시트를 띄웠거나 닫았을 때는 조용히 넘긴다. */
+export function appShareNotice(outcome: 'shared' | 'copied' | 'cancelled' | 'failed'): string | null {
+  if (outcome === 'copied') return '앱 주소를 복사했습니다.';
+  if (outcome === 'failed') return '공유하지 못했습니다. 주소를 복사해 주세요.';
+  return null;
+}
+
 /** 용지(영수증) 단위로 묶인 게임 목록. 한 장은 최대 5게임이다. */
 export type SlipGroups = number[][][];
 
@@ -348,19 +363,25 @@ export async function sharePngOrDownload(
 
 /**
  * 텍스트를 OS 공유 시트로 보낸다. 지원하지 않으면 클립보드 복사로 대신한다.
- * 반환값은 실제로 어떻게 처리했는지 (공유 / 복사 / 취소).
+ * url 을 주면 공유 시트에는 링크로 함께 넘기고, 클립보드 복사 본문에 주소가 없을 때만 뒤에 붙인다.
+ * 반환값은 실제로 어떻게 처리했는지 (공유 / 복사 / 취소 / 실패).
  */
-export async function shareTextOrCopy(text: string, title: string): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+export async function shareTextOrCopy(
+  text: string,
+  title: string,
+  url?: string,
+): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
   if (canNativeShare()) {
     try {
-      await navigator.share({ title, text });
+      await navigator.share(url ? { title, text, url } : { title, text });
       return 'shared';
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
     }
   }
   try {
-    await navigator.clipboard.writeText(text);
+    const clip = url && !text.includes(url) ? `${text}\n${url}` : text;
+    await navigator.clipboard.writeText(clip);
     return 'copied';
   } catch {
     return 'failed';

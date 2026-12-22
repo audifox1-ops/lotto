@@ -9,7 +9,7 @@ const FEEDBACK_URL = process.env.NEXT_PUBLIC_FEEDBACK_URL;
 const ISSUES_URL = 'https://github.com/audifox1-ops/lotto/issues';
 
 const BUTTON_CLASS =
-  'inline-flex min-h-[36px] touch-manipulation items-center rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm';
+  'inline-flex min-h-[36px] touch-manipulation items-center rounded-lg bg-white px-2 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm';
 
 /** 모바일에서는 헤더 한 줄에 들어가도록 짧은 라벨을 쓴다. */
 function ButtonLabel() {
