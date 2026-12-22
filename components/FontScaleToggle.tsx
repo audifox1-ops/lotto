@@ -34,7 +34,7 @@ export function FontScaleToggle() {
       aria-pressed={large}
       aria-label={large ? '큰 글씨 끄기 (기본 글씨로 보기)' : '큰 글씨 켜기'}
       title={large ? '기본 글씨로 보기' : '큰 글씨로 보기'}
-      className={`inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-sm transition sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm ${
+      className={`inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold shadow-sm transition sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm ${
         large
           ? 'bg-ball-y text-navy-900 ring-2 ring-inset ring-white/70 hover:brightness-105'
           : 'bg-white text-navy-900 hover:bg-blue-50'

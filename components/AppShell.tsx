@@ -20,6 +20,7 @@ import { UserManual, type ManualChapterKey } from './UserManual';
 import { IosStorageNotice } from './IosStorageNotice';
 import { FontScaleToggle } from './FontScaleToggle';
 import { FeedbackButton } from './FeedbackButton';
+import { AppShareButton } from './AppShareButton';
 import { useData } from './DataProvider';
 import type { DeltaReport } from '@/lib/lotto/analytics';
 import type { ScreenKey } from '@/lib/manual/content';
@@ -174,7 +175,7 @@ export function AppShell() {
               <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">역대 당첨 데이터 기반 통계 검증 및 편향 교정 엔진</p>
             </div>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 sm:shrink-0 sm:gap-2">
             <button
               type="button"
               onClick={() => setIntro('show')}
@@ -182,18 +183,20 @@ export function AppShell() {
             >
               인트로 다시 보기
             </button>
-            {/* 화면 조작 버튼 3개는 한 덩어리로 묶는다. 줄이 모자라면 일부만 떨어지지 않고 함께 다음 줄로 내려간다. */}
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* 화면 조작 버튼 4개는 한 덩어리로 묶는다. 줄이 모자라면 일부만 떨어지지 않고 함께 다음 줄로 내려가고,
+                320px 큰 글씨처럼 아주 좁을 때만 이 덩어리 안에서 줄바꿈해 가로로 넘치지 않게 한다. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
               <button
                 type="button"
                 onClick={() => openManual()}
                 aria-label="사용 가이드 열기"
-                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
+                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:py-2 sm:text-sm"
               >
                 <span aria-hidden="true" className="hidden sm:inline">📖</span>
                 가이드
               </button>
               <FontScaleToggle />
+              <AppShareButton />
               <FeedbackButton />
             </div>
           </div>

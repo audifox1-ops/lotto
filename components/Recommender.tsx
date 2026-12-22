@@ -854,6 +854,25 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             </span>
           </div>
 
+          {/* 공유 바로가기: 결과를 한눈에 보는 자리에서 공유하기·공유 링크·용지 이미지를 바로 누를 수 있게 둔다. */}
+          {results && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Button className="min-h-[36px] px-2.5 text-xs" onClick={onShareKakao}>
+                <span aria-hidden="true">📤</span> 공유하기
+              </Button>
+              <Button className="min-h-[36px] px-2.5 text-xs" onClick={() => onCopy('link')}>
+                <span aria-hidden="true">🔗</span> 공유 링크
+              </Button>
+              <Button
+                className="min-h-[36px] px-2.5 text-xs"
+                onClick={() => openSlipShare(shareSlip)}
+                disabled={slipShareSources.length === 0}
+              >
+                <span aria-hidden="true">🧾</span> 용지 이미지
+              </Button>
+            </div>
+          )}
+
           {undoState && (
             <div role="status" className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 shadow-sm">
               <span>{undoState.message}</span>
@@ -1176,10 +1195,10 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
             </div>
           </details>
 
-          {/* 공유 · 내보내기 · 용지 이미지: 가끔 쓰는 버튼을 모아 접어 둔다. */}
+          {/* 내보내기 · 용지 이미지 도구: 바로 위 공유 바로가기와 겹치지 않는 버튼만 모아 접어 둔다. */}
           <details className="group mt-3 rounded-xl border border-slate-200">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-bold text-slate-800 [&::-webkit-details-marker]:hidden">
-              <span>공유 · 내보내기 · 용지 이미지</span>
+              <span>내보내기 · 결과 카드 · OMR</span>
               <span aria-hidden="true" className="text-slate-400 transition group-open:rotate-180">
                 ▾
               </span>
@@ -1188,8 +1207,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => onCopy('memo')}>메모 복사</Button>
                 <Button onClick={() => onCopy('kakao')}>카카오톡 복사</Button>
-                <Button onClick={onShareKakao}>공유하기</Button>
-                <Button onClick={() => onCopy('link')}>공유 링크</Button>
                 <Button onClick={() => onDownload('xlsx')}>xlsx</Button>
                 <Button onClick={() => onDownload('txt')}>txt</Button>
                 <Button onClick={() => setSavedOpen(true)} aria-label={`보관함 열기, 저장 ${picks.length}건`}>
@@ -1214,9 +1231,6 @@ export function Recommender({ onOpenFeedback, seed }: { onOpenFeedback?: () => v
                 <Button onClick={() => onPng('card')}>결과 카드 PNG</Button>
                 <Button onClick={() => onPng('omr')}>OMR 가이드 PNG</Button>
                 <Button onClick={() => showOmr(shareSlip)}>OMR 미리보기</Button>
-                <Button variant="primary" onClick={() => openSlipShare(shareSlip)} disabled={slipShareSources.length === 0}>
-                  용지 이미지 공유
-                </Button>
                 {omrPreview && omrPreview.slip === shareSlip && (
                   // 생성된 OMR 가이드 미리보기 (blob URL)
                   // eslint-disable-next-line @next/next/no-img-element
