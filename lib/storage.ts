@@ -1,4 +1,5 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+// @supabase/supabase-js 는 Supabase 환경 변수가 있을 때 createStore 안에서만 동적으로 불러온다(초기 번들에서 제외).
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { DEFAULT_LEARNING_SETTINGS, makeId } from './lotto/feedback';
 import { INITIAL_DATA_URL } from './lotto/constants';
 import { decodeBytes, mergeDraws, makeDraw, parseDelimitedText } from './lotto/parser';
@@ -468,8 +469,9 @@ export function getPublicEnv(): { url: string | undefined; key: string | undefin
   };
 }
 
-export function createStore(env: { url?: string; key?: string }, kv: KeyValueStorage): LottoStore {
+export async function createStore(env: { url?: string; key?: string }, kv: KeyValueStorage): Promise<LottoStore> {
   if (env.url && env.key) {
+    const { createClient } = await import('@supabase/supabase-js');
     return createSupabaseStore(createClient(env.url, env.key), kv);
   }
   return createLocalStore(kv);

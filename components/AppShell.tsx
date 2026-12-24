@@ -7,12 +7,8 @@ import { IntroSplash } from './IntroSplash';
 import { getSalesCountdownKst, type SalesCountdown } from '@/lib/lotto/countdown';
 import { shouldShowIntro } from '@/lib/lotto/intro';
 import { Button, Card, ErrorText, BallRow, TrustBadge } from './ui';
-import { Dashboard } from './Dashboard';
 import { Recommender, type RecommenderSeed } from './Recommender';
 import { getActivePlanStatus } from '@/lib/plan';
-import { Lab } from './Lab';
-import { DataManager } from './DataManager';
-import { FeedbackLoop } from './FeedbackLoop';
 import { SharedBanner } from './SharedBanner';
 import { AutoGradeBanner } from './AutoGradeBanner';
 import { LatestDrawHero } from './LatestDrawHero';
@@ -29,6 +25,30 @@ import type { ScreenKey } from '@/lib/manual/content';
 const StoreMap = dynamic(() => import('./StoreMap').then((m) => m.StoreMap), {
   ssr: false,
   loading: () => <p className="py-10 text-center text-sm text-slate-500">명당 지도를 불러오는 중입니다…</p>,
+});
+
+/** 탭을 처음 열 때 잠깐 보이는 자리 표시 (화면이 순간적으로 비지 않게) */
+function TabLoading({ label }: { label: string }) {
+  return (
+    <p role="status" className="py-10 text-center text-sm text-slate-500">
+      {label} 화면을 불러오는 중입니다…
+    </p>
+  );
+}
+
+/* 첫 화면(추천 받기)이 아닌 탭은 탭을 누를 때만 내려받는다.
+   Dashboard·Lab·FeedbackLoop(recharts), DataManager(exceljs·papaparse)가 초기 JS 번들에서 빠진다. */
+const Dashboard = dynamic(() => import('./Dashboard').then((m) => m.Dashboard), {
+  loading: () => <TabLoading label="통계 대시보드" />,
+});
+const FeedbackLoop = dynamic(() => import('./FeedbackLoop').then((m) => m.FeedbackLoop), {
+  loading: () => <TabLoading label="구매 복기 & 학습" />,
+});
+const Lab = dynamic(() => import('./Lab').then((m) => m.Lab), {
+  loading: () => <TabLoading label="알고리즘 검증" />,
+});
+const DataManager = dynamic(() => import('./DataManager').then((m) => m.DataManager), {
+  loading: () => <TabLoading label="데이터 관리" />,
 });
 
 /** 탭 키는 ScreenKey 와 같다 (매뉴얼의 "이 화면으로 이동"과 공유). */

@@ -1,11 +1,30 @@
 import type { Metadata } from 'next';
 import { LegalList, LegalPage, LegalSection } from '@/components/LegalPage';
+import { OG_IMAGE, SITE_BRAND } from '@/lib/seo/site';
 
 const EFFECTIVE_DATE = '2026년 12월 13일';
+const TERMS_TITLE = '이용약관 · 로또 6/45 통계 분석';
+const TERMS_DESCRIPTION = '로또분석랩(Lotto Quant Lab)의 이용 조건과 서비스의 성격, 책임의 범위를 안내합니다.';
 
 export const metadata: Metadata = {
-  title: '이용약관 · 로또 6/45 통계 분석',
-  description: 'Lotto Quant Lab의 이용 조건과 서비스의 성격, 책임의 범위를 안내합니다.',
+  title: TERMS_TITLE,
+  description: TERMS_DESCRIPTION,
+  alternates: { canonical: '/terms' },
+  openGraph: {
+    type: 'website',
+    locale: 'ko_KR',
+    url: '/terms',
+    siteName: SITE_BRAND,
+    title: TERMS_TITLE,
+    description: TERMS_DESCRIPTION,
+    images: [OG_IMAGE],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: TERMS_TITLE,
+    description: TERMS_DESCRIPTION,
+    images: [OG_IMAGE.url],
+  },
 };
 
 export default function TermsPage() {
