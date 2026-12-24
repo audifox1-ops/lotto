@@ -5,7 +5,7 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', 'system-ui', 'sans-serif'],
+        sans: ['Pretendard Variable', 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', 'system-ui', 'sans-serif'],
       },
       colors: {
         /** 주조색: 딥 네이비 계열 (헤더·활성 탭·핵심 지표) */

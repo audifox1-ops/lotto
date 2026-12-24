@@ -153,7 +153,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setStatus('loading');
     setError(null);
     try {
-      const st = storeRef.current ?? createStore(getPublicEnv(), window.localStorage);
+      const st = storeRef.current ?? (await createStore(getPublicEnv(), window.localStorage));
       storeRef.current = st;
       setStore(st);
       const [initial, overrides] = await Promise.all([loadInitialDataset(), st.loadDrawOverrides()]);

@@ -1,11 +1,30 @@
 import type { Metadata } from 'next';
 import { LegalList, LegalPage, LegalSection } from '@/components/LegalPage';
+import { OG_IMAGE, SITE_BRAND } from '@/lib/seo/site';
 
 const EFFECTIVE_DATE = '2026년 12월 13일';
+const PRIVACY_TITLE = '개인정보처리방침 · 로또 6/45 통계 분석';
+const PRIVACY_DESCRIPTION = '로또분석랩(Lotto Quant Lab)이 어떤 정보를 다루고 무엇을 수집하지 않는지 안내합니다.';
 
 export const metadata: Metadata = {
-  title: '개인정보처리방침 · 로또 6/45 통계 분석',
-  description: 'Lotto Quant Lab이 어떤 정보를 다루고 무엇을 수집하지 않는지 안내합니다.',
+  title: PRIVACY_TITLE,
+  description: PRIVACY_DESCRIPTION,
+  alternates: { canonical: '/privacy' },
+  openGraph: {
+    type: 'website',
+    locale: 'ko_KR',
+    url: '/privacy',
+    siteName: SITE_BRAND,
+    title: PRIVACY_TITLE,
+    description: PRIVACY_DESCRIPTION,
+    images: [OG_IMAGE],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: PRIVACY_TITLE,
+    description: PRIVACY_DESCRIPTION,
+    images: [OG_IMAGE.url],
+  },
 };
 
 const ISSUES_URL = 'https://github.com/audifox1-ops/lotto/issues';

@@ -1,10 +1,11 @@
-import ExcelJS from 'exceljs';
 import { gameMetrics } from './analytics';
 import type { Draw } from './types';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+/** 엑셀 파일 생성은 실제로 내보내기를 누를 때만 exceljs(약 930KB)를 내려받는다. */
 async function workbookBlob(rows: (string | number | null)[][], sheetName: string): Promise<Blob> {
+  const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(sheetName);
   sheet.addRows(rows);
@@ -52,7 +53,7 @@ export function drawsToRows(draws: Draw[]): (string | number | null)[][] {
   return [header, ...body];
 }
 
-export function drawsToXlsxBlob(draws: Draw[]): Promise<Blob> {
+export async function drawsToXlsxBlob(draws: Draw[]): Promise<Blob> {
   return workbookBlob(drawsToRows(draws), '로또 회차');
 }
 
@@ -110,7 +111,7 @@ export function gamesToRows(games: ExportGameRow[]): (string | number | null)[][
   return [header, ...body];
 }
 
-export function gamesToXlsxBlob(games: ExportGameRow[]): Promise<Blob> {
+export async function gamesToXlsxBlob(games: ExportGameRow[]): Promise<Blob> {
   return workbookBlob(gamesToRows(games), '추천번호');
 }
 

@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
-import ExcelJS from 'exceljs';
+// exceljs 는 엑셀 파일을 실제로 읽을 때 parseWorkbook 안에서 동적으로 불러온다(초기 번들에서 제외).
+import type ExcelJS from 'exceljs';
 import { NUM_MAX, NUM_MIN, PICK_COUNT } from './constants';
 import { makeDraw } from './draw';
 import type { DataReport, Draw } from './types';
@@ -233,6 +234,7 @@ export async function parseWorkbook(
   source: string,
   manual: Record<string, string> = {},
 ): Promise<{ draws: Draw[]; report: DataReport }> {
+  const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(data);
